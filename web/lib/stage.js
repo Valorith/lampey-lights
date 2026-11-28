@@ -1,11 +1,18 @@
 import {cabinets,cabinetInlet,cabinetSocket,standalone} from "./controller-layout.js";
 
 export const cableKinds={
- ethernet:{name:"Ethernet / LAN",color:"#58ccfa"},lor:{name:"LOR RS485",color:"#ac96ff"},
- power:{name:"AC extension",color:"#ffb35f"},dc:{name:"DC power",color:"#f47872"},
- pixel:{name:"Pixel data",color:"#69e0b4"},dmx:{name:"DMX",color:"#ed8acc"},
- usb:{name:"USB",color:"#e7da88"},differential:{name:"Long-range receiver",color:"#83aeff"}
+ ethernet:{name:"Ethernet / LAN",color:"#58ccfa",group:"data"},lor:{name:"LOR RS485",color:"#ac96ff",group:"data"},
+ power:{name:"AC extension",color:"#ffb35f",group:"power"},dc:{name:"DC power",color:"#f47872",group:"power"},
+ pixel:{name:"Pixel data",color:"#69e0b4",group:"pixel"},dmx:{name:"DMX",color:"#ed8acc",group:"data"},
+ usb:{name:"USB",color:"#e7da88",group:"data"},differential:{name:"Long-range receiver",color:"#83aeff",group:"data"}
 };
+export const cableGroup=kind=>cableKinds[kind]?.group||"data";
+export function dataCableKind(device,network){
+ if(device?.model==="edge")return "differential";
+ if(network?.protocol==="sacn"||network?.protocol==="pixlink")return "ethernet";
+ if(network?.protocol==="dmx")return "dmx";
+ return "lor";
+}
 export const lampPresets=[
  ["RGB flood","flood","rgb",1,"#8da7ff"],["Pixel strand","run","pixel",75,"#ffce92"],
  ["C9 roof bulbs","run","ac",32,"#ffb15f"],["Mini LED string","run","ac",100,"#ffd394"],

@@ -12,7 +12,8 @@ import {Controller} from "./controller";
 import {ChannelMatrix} from "./channel-matrix";
 import {applyPatch,planPatch} from "../lib/matrix";
 import {newPlant,mountedFixture,species} from "../lib/garden";
-import {defaultCable,sceneCables,cablePoints,cableKinds,measuredLength,cordLabel,endpoints,aimAt,detachCables} from "../lib/stage";
+import {defaultCable,sceneCables,cablePoints,cableKinds,dataCableKind,measuredLength,cordLabel,endpoints,aimAt,detachCables} from "../lib/stage";
+import {tidyWaypoints} from "../lib/line-handles.js";
 import {Network,Patch,saveFile,exportPatch} from "./records";
 import {I,Tool,Kbd,Toaster,useToasts,usePref} from "./ui-kit";
 import {SceneList} from "./scene-list";
@@ -27,7 +28,7 @@ const saveKind=s=>s==="Saved"?"ok":/Saving|Opening/.test(s)?"busy":s==="Saved on
 const Bulbs=()=><span className="bulbs" aria-hidden="true"><i/><i/><i/><i/><i/></span>;
 
 function Viewport({state,events,engine}){const host=useRef(null),handlers=useRef(events),latest=useRef(state);handlers.current=events;latest.current=state;
- useEffect(()=>{let cancel=false,instance;import("./scene-engine").then(({createScene})=>{if(cancel)return;instance=createScene(host.current,Object.fromEntries(["pick","editPoint","editLine","selectMany","place","anchor","ready","fail","propPreview","propDrop","propTransform","shape","finish"].map(k=>[k,(...args)=>handlers.current[k](...args)])));engine.current=instance;instance.update(latest.current)}).catch(()=>handlers.current.fail("Could not start 3D view."));return()=>{cancel=true;instance?.dispose();engine.current=null}},[]);
+ useEffect(()=>{let cancel=false,instance;import("./scene-engine").then(({createScene})=>{if(cancel)return;instance=createScene(host.current,Object.fromEntries(["pick","editPoint","editLine","selectPoint","selectMany","place","anchor","ready","fail","propPreview","propDrop","propTransform","shape","finish"].map(k=>[k,(...args)=>handlers.current[k](...args)])));engine.current=instance;instance.update(latest.current)}).catch(()=>handlers.current.fail("Could not start 3D view."));return()=>{cancel=true;instance?.dispose();engine.current=null}},[]);
  useEffect(()=>{engine.current?.update(state)},[state,engine]);return <div className="sceneHost" ref={host}/>
 }
 
@@ -35,6 +36,7 @@ export default function Studio(){
  const store=useProjects(),design=store.design;
  const [tab,setTab]=useState("Layout"),[dialog,dlg]=useState(null),[sel,setSel]=useState(""),[group,setGroup]=useState([]),[boxTool,setBoxTool]=useState(false),[hover,setHover]=useState(""),[search,filter]=useState(""),[play,setPlay]=useState(false),[view,setView]=useState("Street"),[mode,setMode]=useState("select"),[draft,setDraft]=useState([]),[pending,setPending]=useState(null),[ready,setReady]=useState(false),[mobile,setMobile]=useState(false),[projectName,setProjectName]=useState(""),[full,setFull]=useState(false);
  const [night,setNight]=usePref("night",true),[labels,setLabels]=usePref("labels",false),[wiring,setWiring]=usePref("wiring",false),[panel,setPanel]=usePref("panel",true),[axes,setAxes]=usePref("axes",true);
+ const [wiringFilter,setWiringFilter]=useState("all"),[activePt,setActivePt]=useState(null);
  const [dragPreview,setDragPreview]=useState(null);
  const [routes,setRoutes]=useState(null);
  const sceneDesign=useMemo(()=>dragPreview&&dragPreview.base===design?applyRows(design,dragPreview.rows):design,[design,dragPreview]);
@@ -49,9 +51,10 @@ export default function Studio(){
  const engine=useRef(null),file=useRef(null);const issues=useMemo(()=>design?review(design):[],[design]);
  const f=design?.fixtures.find(v=>v.id===sel);
  const d=design?.devices.find(row=>row.id===sel),p=design?.plants?.find(row=>row.id===sel),c=useMemo(()=>design?(routes?.cables(design)??sceneCables(design)).find(row=>row.id===sel):null,[design,sel,routes]);
- const cableDraft=useMemo(()=>{if(mode!=="cable"||!pending||!design)return draft;const ends=endpoints(design);return [ends.find(e=>e.id===pending.from)?.point,...draft,ends.find(e=>e.id===pending.to)?.point].filter(Boolean)},[mode,pending,design,draft]);
+ const cableMeta=useMemo(()=>{if(mode!=="cable"||!pending||!design)return {};const ends=endpoints(design),start=ends.find(e=>e.id===pending.from)?.point||null,end=ends.find(e=>e.id===pending.to)?.point||null;return {cableStart:start,cableMid:draft,cableEnd:end,cablePrev:draft.at(-1)||start,cableId:pending.id,cableWidth:pending.width,cableAttachment:pending.attachment||"surface"}},[mode,pending,design,draft]);
+ const cableDraft=useMemo(()=>{if(mode!=="cable"||!pending||!design)return draft;return [cableMeta.cableStart,...draft,cableMeta.cableEnd].filter(Boolean)},[mode,pending,design,draft,cableMeta]);
  const ghost=useMemo(()=>!pending?null:mode==="draw"?{color:pending.color,count:pending.count,spacing:series?spacing:0}:mode==="prop"?{...pending,yaw:turn??pending.yaw,autoYaw:turn===null&&pending.shape!=="flood"}:mode==="plant"?pending:null,[pending,mode,series,spacing,turn]);
- const sceneState=useMemo(()=>({active:tab==="Layout",lift,design:sceneDesign,savedDesign:design,sel,multi:selection,boxSelect:boxTool,gizmo:axes,hover,night,play,labels,wiring,mode,tool:drawTools[tool]?tool:"path",toolOpts,ghost,draft:cableDraft,routeStyle:mode==="cable"?pending?.style:null,routeSag:pending?.sag,routeColor:pending?.color}),[tab,lift,sceneDesign,design,sel,selection,boxTool,axes,hover,night,play,labels,wiring,mode,tool,toolOpts,ghost,cableDraft,pending]);
+ const sceneState=useMemo(()=>({active:tab==="Layout",lift,design:sceneDesign,savedDesign:design,sel,multi:selection,boxSelect:boxTool,gizmo:axes,hover,night,play,labels,wiring,wiringFilter,mode,tool:drawTools[tool]?tool:"path",toolOpts,ghost,draft:cableDraft,routeStyle:mode==="cable"?pending?.style:null,routeSag:pending?.sag,routeColor:pending?.color,...cableMeta}),[tab,lift,sceneDesign,design,sel,selection,boxTool,axes,hover,night,play,labels,wiring,wiringFilter,mode,tool,toolOpts,ghost,cableDraft,pending,cableMeta]);
  const reset=()=>{setDragPreview(null);setMode("select");setDraft([]);setPending(null);setSeries(false);setRepeat(false);setTurn(null)};
  useEffect(()=>{pick("");reset();dlg(null);setPlay(false);filter("")},[store.id]);
  useEffect(()=>{if(tab!=="Layout"){setPlay(false);reset()}},[tab]);
@@ -85,13 +88,22 @@ export default function Studio(){
   store.change(current=>{const live=rows.filter(r=>current[r.group]?.includes(r.from));return live.length?applyRows(current,live):current});
  }
  // Reshape a wire or strand from a grab dot dragged in the scene.
+ // Cables always accept edits even mid-wrap around corners; obstructed spans glow red so you can pull them clear.
  function editLine({id:key,group:kind,action,index,point,normal}){
   const cord=kind==="cables"&&allCables().find(x=>x.id===key);
   const target=kind==="cables"?cord&&routes?.editableCable(cord,design):design.fixtures.find(x=>x.id===key);
   if(!target)return;
   const row=editRoutePoint(target,action,index,point,normal,0);
   if(!row){if(action==="remove")setError("Keep at least two points.");return}
+  if(kind==="cables"){upsert(kind,row);return}
   if(checkedPath(kind,row))upsert(kind,row);
+ }
+ function tidyCable(cord){
+  const editable=routes?.editableCable(cord,design)??cord;
+  const {points,normals}=tidyWaypoints(cablePoints(editable,design),editable.normals);
+  if(points.length>=editable.points.length){toast("Route is already clean",{id:"tidy"});return}
+  upsert("cables",{...editable,points,normals});
+  toast("Removed "+(editable.points.length-points.length)+" extra "+(editable.points.length-points.length===1?"bend":"bends"),{kind:"success",id:"tidy",action:{label:"Undo",run:()=>store.undo()}});
  }
  function copySelection(cut){
   const data=copyRows(design,selection);
@@ -142,6 +154,22 @@ export default function Studio(){
   setWiring(true);begin({...defaultDevice(n.id),model,name:m.name,newNetwork:n},"box")
  }
  function routeOutput(fx){const kind=fx.type==="ac"||fx.type==="relay"?"power":fx.type==="pixel"||fx.type==="rgbw"?"pixel":"dc";const cable={...defaultCable(kind),name:(d.name+" · "+fx.name).slice(0,160),from:"d/"+d.id,to:"f/"+fx.id,output:fx.port};setWiring(true);begin(cable,"cable")}
+ function routeDataLink(box,parentBox){
+  const existing=design.cables.find(x=>[x.from,x.to].includes("d/"+box.id)&&[x.from,x.to].includes("d/"+parentBox.id));
+  if(existing){setWiring(true);pick(existing.id);close();return}
+  const network=design.networks.find(n=>n.id===box.net);
+  const kind=dataCableKind(box,network);
+  const cable={...defaultCable(kind),name:(parentBox.name+" → "+box.name).slice(0,160),from:"d/"+parentBox.id,to:"d/"+box.id};
+  setWiring(true);begin(cable,"cable");
+ }
+ function routeBoxCable(box,category){
+  const network=design.networks.find(n=>n.id===box.net);
+  const kind=category==="power"?(/^cmb/.test(box.model)?"dc":"power"):dataCableKind(box,network);
+  const label=category==="power"?box.name+" power":box.name+" data";
+  const cable={...defaultCable(kind),name:label.slice(0,160),from:"d/"+box.id,to:""};
+  setWiring(true);begin(cable,"cable");
+ }
+ function focusCable(cord){setWiring(true);close();pick(cord.id)}
  function anchor(x,y,z){const el=viewport.current?.querySelector(".boxPopover");if(!el)return;const area=viewport.current;el.style.left=Math.max(8,Math.min(area.clientWidth-el.offsetWidth-8,x+18))+"px";el.style.top=Math.max(8,Math.min(area.clientHeight-el.offsetHeight-8,y-el.offsetHeight*.65))+"px";el.style.setProperty("--pin-y",Math.max(10,Math.min(el.offsetHeight-10,y-el.offsetTop))+"px");el.style.visibility=z>1||z< -1?"hidden":"visible"}
  function placePlant(plant,point,repeatPlant=false){
   if(design.plants.length>=150&&!design.plants.some(row=>row.id===plant.id)){setError("This show already has 150 plantings.");return}
@@ -179,9 +207,13 @@ export default function Studio(){
  function finish(){
   if(mode==="draw"){addStrand(draft,[...draftNormals.current]);return}
   if(!pending||cableDraft.length<2)return;
-  const row={...pending,points:cableDraft,normals:[...(pending.from?[null]:[]),...draftNormals.current,...(pending.to?[null]:[])]};
-  if(!checkedPath("cables",row))return;
-  upsert("cables",row);pick(row.id);reset()
+  const rawNormals=[...(pending.from?[null]:[]),...draftNormals.current,...(pending.to?[null]:[])];
+  const keep=cableDraft.map((pt,i)=>!i||Math.hypot(...pt.map((n,k)=>n-cableDraft[i-1][k]))>.01);
+  const pts=cableDraft.filter((_,i)=>keep[i]),normals=rawNormals.filter((_,i)=>keep[i]);
+  if(pts.length<2)return;
+  const row={...pending,points:pts,normals};
+  upsert("cables",row);pick(row.id);reset();
+  if(routes?.cable(row,design)?.obstructed)toast("Drag the red span around the corner to clear it",{id:"cord-blocked"});
  }
  function strandFor(name){const p=strandPresets.find(v=>v[0]===name)||strandPresets[0];return {name:seriesName(p[0],design.fixtures.map(f=>f.name)),type:p[2],count:p[3],color:p[4]}}
  function choosePreset(name){setPresetName(name);setSpacing(presetSpacing[name]??spacing);if(pending)setPending({...pending,...strandFor(name)})}
@@ -201,7 +233,7 @@ export default function Studio(){
  function saveCable(row,redraw){
   if(redraw){begin(row,"cable");return}
   const {inferred,...saved}=row;
-  if(checkedPath("cables",saved)){upsert("cables",saved);pick(saved.id);close()}
+  upsert("cables",saved);pick(saved.id);close();
  }
  function saveFixture(row,method){
   if(method){begin(row,method);return}
@@ -255,7 +287,7 @@ export default function Studio(){
   const mod=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
   if(mod&&k==="k"){e.preventDefault();if(dialog?.kind==="palette")close();else if(!dialog)dlg({kind:"palette"});return}
   if(dialog||e.target.closest?.("input,textarea,select,[contenteditable=true]"))return;
-  if(e.key==="Escape"){if(!selection.length)setBoxTool(false);reset();pick("");setMobile(false);return}
+  if(e.key==="Escape"){if(engine.current?.selectedWaypoint()){engine.current.clearWaypoint();return}if(!selection.length)setBoxTool(false);reset();pick("");setMobile(false);return}
   if(mod){
    const editing=tab==="Layout"&&mode==="select",text=!!window.getSelection?.()?.toString();
    if(k==="z"){e.preventDefault();e.shiftKey?redo():undo()}else if(k==="y"){e.preventDefault();redo()}
@@ -265,6 +297,10 @@ export default function Studio(){
    else if(k==="v"&&clip.current){e.preventDefault();paste()}
    else if(k==="a"){e.preventDefault();selectAll()}
    return}
+  // Arrow keys + Alt ↑↓ nudge a selected cable/strand waypoint with fine control.
+  if(tab==="Layout"&&(mode==="select"||mode==="edit")&&e.key.startsWith("Arrow")&&engine.current?.selectedWaypoint()){
+   e.preventDefault();engine.current.nudgeWaypoint(e.key,e.shiftKey,e.altKey);return;
+  }
   if(e.altKey)return;
   if(["1","2","3","4"].includes(e.key)&&!(tab==="Layout"&&mode==="draw")){setTab(tabs[e.key-1][0]);return}
   if(e.key==="?"){dlg({kind:"shortcuts"});return}
@@ -275,18 +311,19 @@ export default function Studio(){
    if(e.key==="["||e.key==="]")setPending({...pending,size:Number(Math.max(.1,Math.min(20,pending.size*(e.key==="]"?1.1:1/1.1))).toFixed(2))});
    else setTurn(t=>{const next=(t??pending.yaw??0)+(e.key==="."?15:-15);return next>180?next-360:next< -180?next+360:next});return}
   if(mode==="draw"||mode==="cable"){if(e.key==="Enter"&&!onControl){e.preventDefault();finish()}else if(e.key==="Backspace"){e.preventDefault();back()}return}
+  if(mode==="edit"){if((e.key==="Delete"||e.key==="Backspace")&&engine.current?.selectedWaypoint()){e.preventDefault();engine.current.removeSelectedWaypoint()}return}
   if(mode!=="select")return;
   if(e.key===" "){if(!onControl){e.preventDefault();setPlay(v=>!v)}return}
   if(e.key==="Enter"){if(!onControl&&sel&&!many)editSelection();return}
   if(e.key.startsWith("Arrow")&&selection.length){e.preventDefault();nudge(e.key,e.shiftKey);return}
-  if(e.key==="Delete"||e.key==="Backspace"){if(sel){e.preventDefault();removeSelection()}return}
+  if(e.key==="Delete"||e.key==="Backspace"){if(engine.current?.selectedWaypoint()){e.preventDefault();engine.current.removeSelectedWaypoint();return}if(sel){e.preventDefault();removeSelection()}return}
   const run={n:()=>setNight(v=>!v),l:()=>setLabels(v=>!v),w:()=>setWiring(v=>!v),t:()=>dlg({kind:"tools",tab:"Lights"}),d:()=>drawStrand(),f:()=>frame(),r:()=>goView("Street"),e:()=>{if(!many)editSelection()},b:()=>setBoxTool(v=>!v),g:()=>setAxes(v=>!v),h:toggleSelection,"[":()=>setPanel(v=>!v),"/":findInScene,"+":()=>engine.current?.zoom(.8),"=":()=>engine.current?.zoom(.8),"-":()=>engine.current?.zoom(1.25)}[k];
   if(run){e.preventDefault();run()}
  };
 
- const controllerProps=d&&{box:d,routes,design,issues,lockButton,save:v=>upsert("devices",{...d,name:v.name,model:v.model,unit:v.unit,net:v.net,ip:v.ip,portCount:v.portCount}),close:()=>{close();pick("")},edit:()=>box(d),move:()=>begin(d,"box"),details:()=>dlg({kind:"controller"}),route:routeOutput,editCable:c=>cableForm(c,true),assign:(id,port)=>{const result=planPatch(design,id,d.id,port);if(result.error)setError(result.error);else store.change(applyPatch(design,result.fixture))},toggle:port=>{const ports=d.offPorts||[];upsert("devices",{...d,offPorts:ports.includes(port)?ports.filter(n=>n!==port):[...ports,port]})}};
+ const controllerProps=d&&{box:d,routes,design,issues,lockButton,save:v=>upsert("devices",{...d,name:v.name,model:v.model,unit:v.unit,net:v.net,ip:v.ip,portCount:v.portCount}),close:()=>{close();pick("")},edit:()=>box(d),move:()=>begin(d,"box"),details:()=>dlg({kind:"controller"}),route:routeOutput,routeData:parent=>routeDataLink(d,parent),routePower:()=>routeBoxCable(d,"power"),routeDataNew:()=>routeBoxCable(d,"data"),selectCable:focusCable,editCable:c=>cableForm(c,true),assign:(id,port)=>{const result=planPatch(design,id,d.id,port);if(result.error)setError(result.error);else store.change(applyPatch(design,result.fixture))},toggle:port=>{const ports=d.offPorts||[];upsert("devices",{...d,offPorts:ports.includes(port)?ports.filter(n=>n!==port):[...ports,port]})}};
  const historyAdd=r=>edit(null,{name:r[1]||r[0],reference:r[0],zone:/porch|driveway/i.test(r[2])?r[2]:"Unsorted",notes:r[2],state:/bad|unknown|something plugged/i.test(r.join(" "))?"Needs check":"Planned",type:/pixie/i.test(r.join(" "))?"pixel":/floo[d t]|Box 28/i.test(r.join(" "))?"dc":"ac",shape:/floo[d t]|Box 28/i.test(r.join(" "))?"flood":/pixie arch/i.test(r.join(" "))?"arch":"run",points:[],color:/blue/i.test(r[1])?"#88bbff":/red/i.test(r[1])?"#ff7773":"#ffd394"});
- const modeText={draw:"Click along the surface to draw the strand",box:"Click a surface to place the equipment",plant:"Click the ground to place the planting",aim:"Click where the beam should land",cable:"Click to add bends along the route",cableEdit:"Drag a point to move it · drag a midpoint to add one · double-click to remove",edit:"Drag a point to move it · drag a midpoint to add one · double-click to remove",prop:"Click a surface to place the fixture"}[mode]||"Click a surface";
+ const modeText={draw:"Click along the surface to draw the strand",box:"Click a surface to place the equipment",plant:"Click the ground to place the planting",aim:"Click where the beam should land",cable:"Click along the house or yard · Shift level/plumb · Alt free",edit:"Drag dots to reshape · Hover line to add bend · Double-click dot to remove",prop:"Click a surface to place the fixture"}[mode]||"Click a surface";
  const points=mode==="draw"?draft.length:mode==="cable"?cableDraft.length:null;
  const status=saveKind(store.status);
  // Shared trailing tools for the selection bar.
@@ -335,16 +372,17 @@ export default function Studio(){
   </div>
  </header>
  <div style={tab==="Layout"?undefined:{display:"none"}} className={"workspace"+(panel?"":" collapsed")}>
-  <SceneList design={design} sel={sel} search={search} setSearch={filter} searchRef={searchBox} issues={issues} select={select} frame={key=>{select(key);setTimeout(()=>frame(key),30)}} setVisible={setVisible} hover={setHover} openToolbox={()=>dlg({kind:"tools",tab:"Lights"})} collapse={()=>setPanel(false)} closeMobile={()=>setMobile(false)} open={mobile}/>
+  <SceneList design={design} routes={routes} sel={sel} search={search} setSearch={filter} searchRef={searchBox} issues={issues} select={select} frame={key=>{select(key);setTimeout(()=>frame(key),30)}} setVisible={setVisible} hover={setHover} openToolbox={()=>dlg({kind:"tools",tab:"Lights"})} collapse={()=>setPanel(false)} closeMobile={()=>setMobile(false)} open={mobile}/>
   {mobile&&<div className="scrim" onClick={()=>setMobile(false)}/>}
   <main className="editor"><h1 className="srOnly">Property layout</h1>
   <section ref={viewport} data-mode={mode} className={"viewport "+(night?"night":"day")+(play?" playing":"")}>
    <div className="sky" aria-hidden="true"><i className="skyNight"/><i className="skyDay"/><i className="stars"/></div>
-   <Viewport state={sceneState} engine={engine} events={{propTransform,propDrop,propPreview:target=>setDragPreview(target?{...target,base:design}:null),pick(v,o){if(o?.toggle)togglePick(v);else pick(v)},selectMany,editLine,anchor,ready:geometry=>{setRoutes(geometry);setReady(true)},fail:setError,place,finish,shape:({points,normals,mount})=>addStrand(points,normals,mount),editPoint}}/>
+   <Viewport state={sceneState} engine={engine} events={{propTransform,propDrop,propPreview:target=>setDragPreview(target?{...target,base:design}:null),pick(v,o){if(o?.toggle)togglePick(v);else pick(v)},selectPoint:setActivePt,selectMany,editLine,anchor,ready:geometry=>{setRoutes(geometry);setReady(true)},fail:setError,place,finish,shape:({points,normals,mount})=>addStrand(points,normals,mount),editPoint}}/>
    <div className="viewBar">
     <div className="barGroup">
      <Tool n="sidebar" label="Show scene panel" tip="Scene panel · [" pos="down-start" className="glassBtn panelBtn" action={openPanel}/>
      <label className="camera"><I n="camera" size={15}/><select disabled={!ready} aria-label="Camera view" value={view} onChange={e=>goView(e.target.value)}>{views.map(v=><option key={v} value={v}>{v}</option>)}</select></label>
+     {wiring&&<div className="glass wireFilter" role="group" aria-label="Cable filter">{[["all","All"],["power","Power"],["data","Data"],["pixel","Pixel"]].map(([k,label])=><button type="button" key={k} className={wiringFilter===k?"on":""} aria-pressed={wiringFilter===k} onClick={()=>setWiringFilter(k)}>{label}</button>)}</div>}
     </div>
     <div className="barGroup end">
      <div className="glass"><Tool n={night?"moon":"sun"} label={night?"Switch to daylight":"Switch to night"} tip={(night?"Night":"Daylight")+" · N"} pos="down" active={night} action={()=>setNight(!night)}/><Tool n="tag" label="Show labels" tip="Labels · L" pos="down" active={labels} action={()=>setLabels(!labels)}/><Tool n="network" label="Show wiring" tip="Wiring · W" pos="down" active={wiring} action={()=>setWiring(!wiring)}/><Tool n="move" label="Show move arrows" tip="Move arrows · G" pos="down" active={axes} action={()=>setAxes(!axes)}/></div>
@@ -358,7 +396,7 @@ export default function Studio(){
     {many&&mode==="select"&&(()=>{const rows=rowsFor(selection),locks=rows.filter(r=>r.group!=="cables"),locked=locks.length>0&&locks.every(r=>r.row.locked),shown=rows.some(r=>r.group!=="devices"&&r.row.visible);return <div className="selection" key="many"><span className="selIcon"><I n="layers"/></span><div className="selText"><strong>{rows.length} selected</strong><small>{describeRows(rows)}</small></div><span className="divider"/>{locks.length>0&&<Tool n={locked?"lock":"unlock"} label={locked?"Unlock all":"Lock all"} action={()=>lockMany(!locked)}/>}<Tool n="target" label="Frame in view" tip="Frame · F" action={()=>frame()}/><Tool n="copy" label="Duplicate" tip="Duplicate · Ctrl D" action={duplicateMany}/><Tool n={shown?"eye":"eyeOff"} label={shown?"Hide":"Show"} tip={(shown?"Hide":"Show")+" · H"} action={toggleSelection}/><Tool n="trash" label="Remove" tip="Remove · Del" className="dangerTool" action={removeMany}/><Tool n="x" label="Deselect" tip="Deselect · Esc" action={()=>pick("")}/></div>})()}
     {!many&&f&&mode==="select"&&<div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}</small></div><button onClick={()=>edit(f)}><I n="edit" size={15}/>Edit</button>{f.shape==="flood"&&f.points.length>0&&<button onClick={()=>begin(f,"aim")}><I n="target" size={15}/>Aim</button>}{f.plant&&<button onClick={()=>plantLights(null,f)}>Mounting</button>}{f.points.length>0&&!f.plant?<button disabled={f.locked} onClick={()=>setMode("edit")}><I n="move" size={15}/>Move points</button>:!f.points.length&&<button className="primary" onClick={()=>begin(f,f.shape==="run"?"draw":"prop")}><I n="pin" size={15}/>Place</button>}{tail(f,"fixtures",!f.plant)}</div>}
     {!many&&mode==="select"&&p&&<div className="selection" key={p.id}><span className="selIcon"><I n="tree"/></span><div className="selText"><strong>{p.name}</strong><small>{species[p.kind]} · {feet(p.height)}</small></div><button onClick={()=>plantLights(p)}><I n="strand" size={15}/>Mount lights</button><button onClick={()=>dlg({kind:"plant",v:p})}><I n="edit" size={15}/>Edit</button><button disabled={p.locked} onClick={()=>begin(p,"plant")}><I n="move" size={15}/>Move</button>{tail(p,"plants",true)}</div>}
-    {!many&&mode==="select"&&c&&<div className="selection" key={c.id}><i className="wire big" style={{"--c":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{c.inferred?"Estimated · ":""}{cordLabel(c,routes?.cable(c,design))} · {cableKinds[c.kind].name}</small></div><button onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><button onClick={()=>{setLift(0);setMode("cableEdit")}}><I n="move" size={15}/>Move points</button>{tail(c,c.inferred?null:"cables",false)}</div>}
+    {!many&&mode==="select"&&c&&(()=>{const cPath=routes?.cable(c,design),blocked=!!cPath?.obstructed,editable=routes?.editableCable(c,design)??c,ptSelected=activePt?.id===c.id;return <div className="selection" key={c.id}><i className="wire big" style={{"--c":blocked?"#ff5a67":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{blocked?"Clips model · pull red span around corner":(c.inferred?"Estimated · ":"")+cordLabel(c,cPath)+" · "+cableKinds[c.kind].name}</small></div><button onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><button onClick={()=>begin(editable,"cable")}><I n="cable" size={15}/>Redraw</button>{editable.points.length>2&&<button onClick={()=>tidyCable(c)}>Tidy</button>}{ptSelected&&<button className="danger" onClick={()=>engine.current?.removeSelectedWaypoint()}>Remove pt</button>}{tail(c,c.inferred?null:"cables",false)}</div>})()}
     {mode==="draw"&&pending?<DrawBar tool={sceneState.tool} setTool={chooseTool} opts={toolOpts} setOpts={setToolOpts} fixture={pending} setFixture={setPending} preset={preset} setPreset={choosePreset} spacing={spacing} setSpacing={setSpacing} series={series} points={draft.length} back={back} finish={finish} done={reset}/>:
     mode==="prop"&&pending?<PropBar fixture={pending} setFixture={setPending} turn={turn} setTurn={setTurn} repeat={repeat} setRepeat={setRepeat} cancel={reset}/>:
     <div className={"dock"+(mode==="select"?"":" busy")} key={mode==="select"?"idle":"busy"}>{mode==="select"?<>
@@ -371,12 +409,12 @@ export default function Studio(){
      <button onClick={()=>dlg({kind:"tools",tab:"Cables"})}><I n="cable"/><span>Cable</span></button>
     </>:<>
      <span className="modeText"><i className="pulse"/>{modeText}{points!==null&&<b>{points}</b>}</span>
-     {["cable","cableEdit"].includes(mode)&&<label className="lift">Lift (m)<input type="number" step=".1" min="-15" max="30" value={lift} onChange={e=>setLift(Math.max(-15,Math.min(30,Number(e.target.value))))}/></label>}
+     {mode==="cable"&&<label className="lift">Lift (m)<input type="number" step=".1" min="-15" max="30" value={lift} onChange={e=>setLift(Math.max(-15,Math.min(30,Number(e.target.value))))}/></label>}
      {(mode==="draw"||mode==="cable")&&<><button disabled={!draft.length} data-tip="Backspace" onClick={back}><I n="undo" size={15}/>Back</button><button disabled={cableDraft.length<2} className="primary" data-tip="Enter" onClick={finish}><I n="check" size={15}/>Finish</button></>}
-     <button data-tip="Esc" onClick={reset}>{mode==="edit"||mode==="cableEdit"?"Done":"Cancel"}</button>
+     <button data-tip="Esc" onClick={reset}>{mode==="edit"?"Done":"Cancel"}</button>
     </>}</div>}
    </div>
-   <div className="hint"><span className="hintIdle">{boxTool?"Drag to select · Shift adds":many?"Ctrl-drag to move · Arrows nudge":activeProp&&!activeProp.row.locked?"Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag to select · Hold Ctrl to edit wires"}</span><span className="hintCtrl">Drag a dot to reshape · Double-click to remove</span></div>
+   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag to select · Shift adds":many?"Ctrl-drag to move · Arrows nudge":activeProp&&!activeProp.row.locked?"Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Click any wire to shape · Shift-drag to box select"}</span><span className="hintCtrl">Drag any wire dot to reshape · Double-click dot to remove</span></div>
   </section></main></div>
  {tab==="Layout"?null:tab==="Matrix"?<ChannelMatrix key={store.id} design={design} issues={issues} change={store.change} editBox={box} editFixture={edit} addBox={()=>design.networks.length?box():net()} notify={(message,error,undoable)=>toast(message,{kind:error?"error":"success",id:"matrix-patch",action:undoable?{label:"Undo",run:()=>{store.undo();settle()}}:null})}/>:tab==="Network"?<Network design={design} issues={issues} editNet={net} editBox={box} open={openRecord} locate={d=>{setWiring(true);begin(d,"box")}}/>:<Patch routes={routes} design={design} issues={issues} edit={edit} open={openRecord} setState={(fx,state)=>upsert("fixtures",{...fx,state})} historyAdd={historyAdd}/>}
  <input type="file" hidden ref={file} accept=".json,application/json" onChange={importFile}/>

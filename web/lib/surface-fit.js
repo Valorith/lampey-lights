@@ -21,7 +21,53 @@ export function propertySurface(meshes){
   }
  }
  const root=build(triangles);
- function nearby(p,r,fn,node=root){if(node.box.distanceToPoint(p)>r)return;
+ const edgeList=[];
+ {
+  const map=new Map(),qkey=v=>Math.round(v.x*500)+","+Math.round(v.y*500)+","+Math.round(v.z*500);
+  for(const t of triangles){
+   const vs=[t.tri.a,t.tri.b,t.tri.c];
+   for(let i=0;i<3;i++){
+    const a=vs[i],b=vs[(i+1)%3],c=vs[(i+2)%3];
+    const lenSq=a.distanceToSquared(b);
+    if(lenSq<.16)continue; // ignore short trim/slat edges (< 0.4m)
+    const dir=b.clone().sub(a).divideScalar(Math.sqrt(lenSq));
+    // Require substantial face depth perpendicular to the edge so clapboard seams,
+    // lattice slats, and narrow molding bevels never hijack corner/eave snapping.
+    const depth=c.clone().sub(a).cross(dir).length();
+    if(depth<.14)continue;
+    const ka=qkey(a),kb=qkey(b);if(ka===kb)continue;
+    const key=ka<kb?ka+"|"+kb:kb+"|"+ka;
+    let entry=map.get(key);
+    if(!entry){entry={a,b,tris:[]};map.set(key,entry)}
+    entry.tris.push(t);
+   }
+  }
+  for(const {a,b,tris} of map.values()){
+   if(tris.length<2)continue;
+   let bestDot=1,t1=null,t2=null;
+   for(let i=0;i<tris.length;i++)for(let j=i+1;j<tris.length;j++){
+    const d=tris[i].n.dot(tris[j].n);if(d<bestDot){bestDot=d;t1=tris[i];t2=tris[j]}
+   }
+   if(!t1||bestDot>=.85)continue;
+   const dir=b.clone().sub(a),length=dir.length();if(length<.08)continue;
+   dir.divideScalar(length);
+   const out=t1.n.clone().add(t2.n);if(out.lengthSq()<1e-4)continue;
+   out.normalize();
+   const center=a.clone().lerp(b,.5);
+   const convex=t2.center.clone().sub(center).dot(t1.n)<-1e-4;
+   let kind="edge";
+   if(Math.abs(dir.y)>.82)kind=convex?"corner":"inside";
+   else if(Math.abs(dir.y)<.28){
+    const maxY=Math.max(t1.n.y,t2.n.y),minY=Math.min(t1.n.y,t2.n.y);
+    const hasWall=Math.abs(t1.n.y)<.35||Math.abs(t2.n.y)<.35;
+    if(hasWall&&maxY>.72)kind=convex?"edge":"base";
+    else if(hasWall&&minY<-.55)kind="eave";
+   }else if(!convex)kind="inside";
+   edgeList.push({a,b,dir,length,n1:t1.n,n2:t2.n,out,convex,kind,box:new Box3().setFromPoints([a,b]),center});
+  }
+ }
+ const edgesRoot=edgeList.length?build(edgeList):null;
+ function nearby(p,r,fn,node=root){if(!node||node.box.distanceToPoint(p)>r)return;
   if(node.tris){for(const t of node.tris)if(t.box.distanceToPoint(p)<=r)fn(t)}else{nearby(p,r,fn,node.left);nearby(p,r,fn,node.right)}}
  function nearest(p,r=.21){
   let best=null,score=r;nearby(p,r,t=>{const surface=t.tri.closestPointToPoint(p,new Vector3()),delta=p.clone().sub(surface);
@@ -83,6 +129,57 @@ export function propertySurface(meshes){
   const ground=cast(at,down,reach+.6);
   const y=(ground&&ground.normal.y>.75?ground.point.y:floor.point.y)+clear;
   return {point:[at.x,y,at.z],normal:(ground?.normal||floor.normal).toArray(),wall:out.toArray()};
+ }
+ // Snap a cursor point to real architectural corners, inside creases, under-eave
+ // soffit lines, wall-to-ground bases, or retaining-wall/step edges on the model.
+ function snapEdge(point,normal,{reach=.28,radius=.02}={}){
+  const p=vec(point),n=vec(normal||[0,1,0]).normalize(),clear=gap+radius+.008;
+  let best=null;
+  const offer=(pt,norm,kind,dist,bonus=0)=>{
+   const score=dist-bonus;
+   if(!best||score<best.score)best={point:pt.toArray(),normal:norm.toArray(),kind,distance:dist,score};
+  };
+  if(edgesRoot){
+   nearby(p,reach,e=>{
+    const t=Math.max(0,Math.min(1,p.clone().sub(e.a).dot(e.dir)/e.length));
+    const onEdge=e.a.clone().addScaledVector(e.dir,t*e.length);
+    const dist=p.distanceTo(onEdge);
+    if(dist>reach||e.out.dot(n)<-.25)return;
+    const cosHalf=Math.max(.5,Math.abs(e.out.dot(e.n1)));
+    const snapped=onEdge.clone().addScaledVector(e.out,clear/cosHalf);
+    // Reject buried corners where overlapping meshes meet inside the building.
+    const toSnap=snapped.clone().sub(p),snapLen=toSnap.length();
+    if(snapLen>.005&&cast(p,toSnap.divideScalar(snapLen),snapLen,false))return;
+    const endBonus=(t<.04||t>.96)?.018:0;
+    const kindBonus=e.kind==="edge"?0:.032;
+    offer(snapped,e.out,e.kind,dist,kindBonus+endBonus);
+   },edgesRoot);
+  }
+  const baseCrease=crease(point,normal,reach);
+  if(baseCrease){
+   const q=vec(baseCrease.point),dist=p.distanceTo(q);
+   if(dist<=reach+.08)offer(q,vec(baseCrease.normal),"base",dist,.034);
+  }
+  if(Math.abs(n.y)<.35){
+   // Under-eave / soffit-meets-wall tuck.
+   const ceil=cast(p,up,reach);
+   if(ceil&&ceil.normal.y<-.55){
+    const at=p.clone();at.y=ceil.point.y-clear;
+    const seated=seat(at,n,radius,.22,.14);
+    offer(seated,n,"eave",ceil.distance,.032);
+   }
+   // Inside vertical wall-meets-wall corner on separate meshes.
+   const side=new Vector3().crossVectors(up,n).normalize();
+   for(const dir of [side,side.clone().negate()]){
+    const hit=cast(p,dir,reach);
+    if(!hit||Math.abs(hit.normal.y)>=.35||Math.abs(hit.normal.dot(n))>=.45)continue;
+    const out=n.clone().add(hit.normal).normalize();
+    const at=hit.point.clone().addScaledVector(hit.normal,clear);
+    const seated=seat(at,n,radius,.22,.14);
+    offer(seated,out,"inside",hit.distance,.032);
+   }
+  }
+  return best?{point:best.point,normal:best.normal,kind:best.kind,distance:best.distance}:null;
  }
  function corner(a,b,na,nb){
   const cos=na.dot(nb);if(Math.abs(cos)>.96)return null;
@@ -173,19 +270,60 @@ export function propertySurface(meshes){
    const a=clean[i-1],b=clean[i],hit=crosses(a,b);let detour=null,cost=Infinity;
    if(hit&&snap){const along=b.clone().sub(a).normalize(),side=along.clone().cross(up);
     const directions=[hit.normal,up,new Vector3(0,-1,0),side,side.clone().negate(),new Vector3(1,0,0),new Vector3(-1,0,0),new Vector3(0,0,1),new Vector3(0,0,-1)];
-    for(const dir of directions){if(dir.lengthSq()<.01||Math.abs(along.dot(dir.clone().normalize()))>.97)continue;
-     const candidate=section(a,b,dir.clone().normalize(),radius);if(!candidate?.length)continue;
-     const pts=[a,...candidate,b];let length=0,good=true;
-     for(let j=1;j<pts.length;j++){length+=pts[j].distanceTo(pts[j-1]);if(length>=cost||crosses(pts[j-1],pts[j])){good=false;break}}
-     if(good){cost=length;detour=candidate}
+     for(const dir of directions){if(dir.lengthSq()<.01||Math.abs(along.dot(dir.clone().normalize()))>.97)continue;
+      const candidate=section(a,b,dir.clone().normalize(),radius);if(!candidate?.length)continue;
+      const pts=[a,...candidate,b];let length=0,good=true;
+      for(let j=1;j<pts.length;j++){length+=pts[j].distanceTo(pts[j-1]);if(length>=cost||crosses(pts[j-1],pts[j])){good=false;break}}
+      if(good){cost=length;detour=candidate}
+     }
+     // If a single-plane detour could not clear a building corner or wing, try
+     // wrapping cleanly around the two hit faces' outside corner or side wall.
+     if(!detour){
+      const hitBack=crosses(b,a);
+      const tryChain=(via)=>{
+       const pts=[a,...via,b];let length=0;
+       for(let j=1;j<pts.length;j++){length+=pts[j].distanceTo(pts[j-1]);if(length>=cost||crosses(pts[j-1],pts[j]))return}
+       cost=length;detour=via;
+      };
+      if(hitBack){
+       const margin=gap+radius+.018;
+       const nA=hit.normal.clone();if(nA.dot(along)>0)nA.negate();
+       const nB=hitBack.normal.clone();if(nB.dot(along)<0)nB.negate();
+       const pA=hit.point.clone().addScaledVector(nA,margin);
+       const pB=hitBack.point.clone().addScaledVector(nB,margin);
+       const dotAB=nA.dot(nB);
+       if(dotAB<.85&&dotAB>-.85){
+        const mid=corner(pA,pB,nA,nB);
+        if(mid&&mid.distanceTo(a)+mid.distanceTo(b)<a.distanceTo(b)*3.4+2){
+         const out=nA.clone().add(nB).normalize();
+         const edge=seat(mid,out,radius,.35,.18);
+         tryChain([edge]);
+         if(!detour){
+          const leg1=section(a,edge,nA,radius)||[a,edge],leg2=section(edge,b,nB,radius)||[edge,b];
+          tryChain([...leg1,edge,...leg2]);
+         }
+        }
+       }else if(dotAB<=-.85){
+        const sideDir=Math.abs(nA.y)<.8?new Vector3().crossVectors(up,nA).normalize():new Vector3(1,0,0);
+        const center=hit.point.clone().lerp(hitBack.point,.5);
+        for(const dir of [sideDir,sideDir.clone().negate(),up]){
+         if(Math.abs(dir.dot(nA))>=.8)continue;
+         const outer=cast(center.clone().addScaledVector(dir,40),dir.clone().negate(),40);
+         if(!outer)continue;
+         const face=outer.point.clone().addScaledVector(dir,margin);
+         const x=corner(pA,face,nA,dir),y=corner(pB,face,nB,dir);
+         if(x&&y)tryChain([x,y]);
+        }
+       }
+      }
+     }
     }
+    if(hit&&snap&&!detour)blockedSegments.push([a.toArray(),b.toArray()]);
+    if(detour)for(const p of detour)if(p.distanceToSquared(verified.at(-1))>1e-10)verified.push(p);
+    if(b.distanceToSquared(verified.at(-1))>1e-10)verified.push(b);
    }
-   if(hit&&snap&&!detour)blockedSegments.push([a.toArray(),b.toArray()]);
-   if(detour)for(const p of detour)if(p.distanceToSquared(verified.at(-1))>1e-10)verified.push(p);
-   if(b.distanceToSquared(verified.at(-1))>1e-10)verified.push(b);
+   const result=verified.map(p=>p.toArray());if(blockedSegments.length){result.obstructed=true;result.blockedSegments=blockedSegments}return result;
   }
-  const result=verified.map(p=>p.toArray());if(blockedSegments.length){result.obstructed=true;result.blockedSegments=blockedSegments}return result;
- }
- return {support,nearest,route,cast,seat,footprint,crease};
+  return {support,nearest,route,cast,seat,footprint,crease,snapEdge};
 }
 

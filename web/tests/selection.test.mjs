@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import {BoxGeometry,Mesh} from "three";
 import {defaultFixture,sample,showSchema} from "../lib/show.js";
 import {mountedFixture} from "../lib/garden.js";
-import {defaultCable} from "../lib/stage.js";
+import {defaultCable,cableGroup,dataCableKind} from "../lib/stage.js";
 import {copyRows,moveRows,nextName,pasteRows,removeRows,selectionCentre} from "../lib/selection.js";
-import {lineHandles} from "../lib/line-handles.js";
+import {lineHandles,locateOnRoute,parallelBundlePoint,tidyWaypoints} from "../lib/line-handles.js";
 import {propertySurface} from "../lib/surface-fit.js";
 import {bindPropGestures} from "../components/prop-gestures.js";
 
@@ -105,4 +105,36 @@ test("a plain drag orbits; Ctrl + drag moves the prop",()=>{
   assert.equal(press({ctrlKey:true,shiftKey:true}),false);
   assert.equal(press({pointerType:"touch"}),false,"touch only drags the selected prop");
  }finally{dispose();delete globalThis.window;delete globalThis.cancelAnimationFrame}
+});
+
+test("sliding bead projection, parallel cable bundling, route tidying, and cable categories",()=>{
+ const waypoints=[[0,0,0],[4,0,0],[4,0,4]];
+ const path=[[0,0,0],[2,0,0],[4,0,0],[4,0,2],[4,0,4]];
+ const toScreen=([x,,z])=>({x:x*20,y:z*20,z:0});
+ const hit1=locateOnRoute(waypoints,path,40,3,toScreen,15);
+ assert.ok(hit1&&hit1.index===1&&Math.abs(hit1.point[0]-2)<.01);
+ const hit2=locateOnRoute(waypoints,path,83,50,toScreen,15);
+ assert.ok(hit2&&hit2.index===2&&Math.abs(hit2.point[2]-2.5)<.01);
+ assert.equal(locateOnRoute(waypoints,path,200,200,toScreen,15),null);
+
+ // Parallel bundling offsets side-by-side on whichever side the cursor approaches from.
+ const left=parallelBundlePoint([2,0,-.12],[0,1,0],[[0,0,0],[4,0,0]],.02,.02,.22);
+ const right=parallelBundlePoint([2,0,.12],[0,1,0],[[0,0,0],[4,0,0]],.02,.02,.22);
+ assert.ok(left&&right);
+ assert.ok(left.point[2]<0&&right.point[2]>0,"offsets on the cursor's side");
+ assert.ok(Math.abs(Math.abs(left.point[2])-.056)<.005,"leaves clean visible spacing between bundled cables");
+
+ // Tidying removes collinear redundant points while keeping corners and endpoints.
+ const tidied=tidyWaypoints([[0,0,0],[1,0,0],[2,0,0],[4,0,0],[4,0,3]],[null,null,null,null,null]);
+ assert.deepEqual(tidied.points,[[0,0,0],[4,0,0],[4,0,3]]);
+
+ // Cable categorization and data link inference.
+ assert.equal(cableGroup("power"),"power");
+ assert.equal(cableGroup("dc"),"power");
+ assert.equal(cableGroup("ethernet"),"data");
+ assert.equal(cableGroup("lor"),"data");
+ assert.equal(cableGroup("pixel"),"pixel");
+ assert.equal(dataCableKind({model:"pixcon"},{protocol:"sacn"}),"ethernet");
+ assert.equal(dataCableKind({model:"edge"},{protocol:"sacn"}),"differential");
+ assert.equal(dataCableKind({model:"pixie16"},{protocol:"elor"}),"lor");
 });

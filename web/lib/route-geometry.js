@@ -113,12 +113,31 @@ export function createRouteGeometry(fitted) {
    // A hanging curve can enter trim even when its straight supports clear it.
    return clearSegments(drape) ? drape : path;
   }
-  if(c.style!=="smooth")return path;
-  const curve=routedPoints(path,"smooth"),r=c.width/2+.012;
-  for(let i=1;i<curve.length;i++){
-   const a=vec(curve[i-1]),b=vec(curve[i]),v=b.clone().sub(a),length=v.length();
-   if(length>.0001&&(fitted.cast(a,v.divideScalar(length),length)||fitted.nearest(b,r)))return path;
-  }return curve;
+  if(c.style!=="smooth"||path.length<3)return path;
+  // Round each corner individually with a bounded fillet radius so one tight bend
+  // near trim never snaps the entire cable back to jagged corners.
+  const mix=(a,b,t)=>a.map((v,k)=>v+(b[k]-v)*t),r=c.width/2+.012;
+  const segClear=(pts)=>{
+   for(let j=1;j<pts.length;j++){
+    const a=vec(pts[j-1]),b=vec(pts[j]),v=b.clone().sub(a),length=v.length();
+    if(length>.0001&&(fitted.cast(a,v.divideScalar(length),length)||fitted.nearest(b,r)))return false;
+   }
+   return true;
+  };
+  const out=[path[0]];
+  for(let i=1;i<path.length-1;i++){
+   const prev=path[i-1],curr=path[i],next=path[i+1];
+   const l1=vec(curr).distanceTo(vec(prev)),l2=vec(next).distanceTo(vec(curr));
+   if(l1<.04||l2<.04){out.push(curr);continue}
+   const fillet=Math.min(l1*.21,l2*.21,.22);
+   const left=mix(curr,prev,fillet/l1),right=mix(curr,next,fillet/l2);
+   const arc=[];
+   for(let j=0;j<=6;j++){const t=j/6;arc.push(mix(mix(left,curr,t),mix(curr,right,t),t))}
+   if(segClear([out.at(-1),...arc,next]))out.push(...arc);
+   else out.push(curr);
+  }
+  out.push(path.at(-1));
+  return out;
  }
  function editableCable(c,design) {
   if (!c.inferred) return c;

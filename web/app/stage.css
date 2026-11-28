@@ -67,7 +67,16 @@
 .ctlCapacity{align-self:end;border:1px solid var(--line);background:#ffffff08;border-radius:8px;padding:6px 9px;font-size:12px;color:var(--muted)}
 .ctlCapacity b{color:var(--text);font-family:var(--font-mono)}
 .boxPopover form>.primary,.controllerFull form>.primary{width:100%;margin-bottom:10px}
-.ctlPatch header{justify-content:space-between;color:var(--faint);padding:9px 0;font-size:11px;letter-spacing:.07em;text-transform:uppercase;position:sticky;top:0;background:inherit}
+.ctlPatch header,.ctlLinks header{justify-content:space-between;color:var(--faint);padding:9px 0;font-size:11px;letter-spacing:.07em;text-transform:uppercase;position:sticky;top:0;background:inherit}
+.ctlLinks{border-top:1px solid var(--line)}
+.ctlLinks header{display:flex;align-items:center;gap:6px;padding:7px 0}
+.ctlQuick{display:flex;gap:4px}
+.ctlQuick button{font-size:11px;min-height:24px;padding:2px 7px;text-transform:none;letter-spacing:0}
+.wireDot{width:10px;height:4px;border-radius:2px;flex:none}
+.wireFilter{display:flex;gap:2px;padding:3px}
+.wireFilter button{border:0;background:transparent;color:var(--muted);font-size:12px;min-height:28px;padding:2px 8px;border-radius:7px}
+.wireFilter button:hover{color:var(--text);background:#ffffff12}
+.wireFilter button.on{background:var(--amber-wash);color:var(--amber)}
 .ctlPatch{border-top:1px solid var(--line);max-height:180px;overflow:auto}
 .ctlRow{border-top:1px solid var(--line);min-height:34px;font-size:12.5px}
 .ctlRow>b{font:600 10.5px var(--font-mono);color:var(--amber);white-space:nowrap;min-width:36px}

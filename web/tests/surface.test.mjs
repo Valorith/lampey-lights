@@ -125,4 +125,38 @@ test("perspective triangle depth is evaluated at the bulb pixel",()=>{
  const visible=depthAtPoints([{a:{x:0,y:0,z:.2},b:{x:100,y:0,z:.9},c:{x:0,y:100,z:.2}}],101,101);
  assert.ok(visible({x:85,y:4,z:.77}));assert.equal(visible({x:2,y:4,z:.25}),false);
 });
+test("snapEdge snaps to vertical house corners, inside corners, and under-eave soffits",()=>{
+ const house=block([4,4,4],[0,2,0]),wing=block([2,4,2],[3,2,2]),soffit=block([6,.2,5],[0,4.1,0]);
+ const surface=propertySurface([house,wing,soffit]);
+ // Outside vertical corner at (2, 2, -2): dragging near front/back corner snaps cleanly outside both faces.
+ const out=surface.snapEdge([1.85,2,-2.045],[0,0,-1],{reach:.3,radius:.02});
+ assert.ok(out&&out.kind==="corner","snaps to outside vertical corner");
+ assert.ok(out.point[0]>2&&out.point[2]<-2,"clears outside both corner faces");
+ // Inside vertical corner where house front wall (z=2) meets protruding wing left wall (x=2, z in [1,3]):
+ const inside=surface.snapEdge([1.85,2,2.045],[0,0,1],{reach:.3,radius:.02});
+ assert.ok(inside&&inside.kind==="inside","snaps to inside vertical corner");
+ assert.ok(inside.point[0]<2&&inside.point[2]>2,"tucks cleanly inside exterior corner");
+ // Under-eave soffit at y=4.0 above front wall z=2:
+ const eave=surface.snapEdge([0,3.86,2.045],[0,0,1],{reach:.3,radius:.02});
+ assert.ok(eave&&eave.kind==="eave","snaps under eave");
+ assert.ok(eave.point[1]<4.0&&eave.point[2]>2,"sits below soffit and outside wall");
+});
+test("dragging a ground-normal cable around a building corner wraps cleanly instead of blocking",()=>{
+ const house=block([4,4,4],[0,2,0]),ground=block([14,.2,14],[0,-.1,0]);
+ const surface=propertySurface([house,ground]);
+ // Front yard to right yard around corner (2, 0.05, 2) using ground normals [0,1,0].
+ const path=surface.route([[0,.05,2.6],[2.6,.05,0]],{radius:.02,normals:[[0,1,0],[0,1,0]]});
+ assert.ok(!path.obstructed,"wraps cleanly around building corner");
+ assert.ok(path.length>=3,"adds corner wrap vertices");
+ sampled(path,p=>assert.ok(p.x>2||p.z>2||Math.hypot(Math.max(0,p.x-2),Math.max(0,p.z-2))>=.018,"clears building footprint"));
+});
+test("per-corner smoothing rounds open bends even when another bend sits tight against trim",()=>{
+ const post=block([.18,4,.18],[0,2,0]),geometry=createRouteGeometry(propertySurface([post]));
+ const design={devices:[],fixtures:[],cables:[]};
+ // Corner 1 sits right next to the post; corner 2 is wide open in space.
+ const cord={id:"c-smooth",kind:"power",points:[[-2,1,.14],[0,1,.14],[.14,1,-2],[2,1,-2]],width:.04,style:"smooth"};
+ const path=geometry.cable(cord,design);
+ assert.ok(!path.obstructed);
+ assert.ok(path.length>cord.points.length,"open corner still gets smoothed");
+});
 

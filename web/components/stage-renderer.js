@@ -2,7 +2,7 @@ import {hardware} from "../lib/show";
 import {plantMesh} from "./plant-mesh.js";
 import {cabinetGeometry} from "./controller-mesh.js";
 import {cabinets} from "../lib/controller-layout.js";
-import {connected,controllerCords,sceneCables,deviceBasis,wallMount} from "../lib/stage.js";
+import {connected,controllerCords,sceneCables,deviceBasis,wallMount,cableGroup} from "../lib/stage.js";
 import * as T from "three";
 import {beamDefaults,beamDirection,floodScale,lampOrigin,cablePoints,routedPoints} from "../lib/stage.js";
 import {floodProjector,LIGHT_LAYER} from "./flood-projector.js";
@@ -116,19 +116,30 @@ function beamGeometry(f,candidates,footprint){
 function beamMaterial(color){return new T.ShaderMaterial({uniforms:{tint:{value:new T.Color(color)},gain:{value:1}},side:T.DoubleSide,transparent:true,depthWrite:false,blending:T.AdditiveBlending,
  vertexShader:"attribute float strength; varying float glow; void main(){glow=strength;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
  fragmentShader:"uniform vec3 tint;uniform float gain;varying float glow;void main(){gl_FragColor=vec4(tint,glow*gain);\n#include <colorspace_fragment>\n}"})}
-function cableObject(c,design,pathFor){
- const points=pathFor(c,design).map(vector);if(points.length<2)return null;
-
- // Sample each span independently so even a short, sharp elbow stays at its control point.
- const group=new T.Group(),material=new T.MeshBasicMaterial({color:c.color});group.userData.entity=c.id;
- const positions=[],indices=[],sides=6,r=c.width/2;let normal=null;
+function cableTube(points,r,color){
+ const positions=[],indices=[],sides=6;let normal=null;
  for(let i=0;i<points.length;i++){const tangent=points[Math.min(i+1,points.length-1)].clone().sub(points[Math.max(0,i-1)]).normalize();if(tangent.lengthSq()<.001)tangent.set(0,1,0);
   if(!normal||Math.abs(normal.dot(tangent))>.98)normal=new T.Vector3().crossVectors(tangent,Math.abs(tangent.y)>.9?new T.Vector3(1,0,0):up).normalize();
   const v=tangent.clone().cross(normal).normalize();normal=v.clone().cross(tangent).normalize();
   for(let j=0;j<sides;j++){const a=2*Math.PI*j/sides;const p=points[i].clone().addScaledVector(normal,r*Math.cos(a)).addScaledVector(v,r*Math.sin(a));positions.push(p.x,p.y,p.z);
    if(i){const a=(i-1)*sides+j,b=(i-1)*sides+(j+1)%sides;indices.push(a,b,a+sides,b,b+sides,a+sides)}}}
- const geo=new T.BufferGeometry();geo.setAttribute("position",new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);material.side=T.DoubleSide;
- mesh(group,geo,material,[0,0,0]);return group;
+ const geo=new T.BufferGeometry();geo.setAttribute("position",new T.Float32BufferAttribute(positions,3));geo.setIndex(indices);
+ const material=new T.MeshBasicMaterial({color,side:T.DoubleSide});
+ return new T.Mesh(geo,material);
+}
+function cableObject(c,design,pathFor){
+ const raw=pathFor(c,design);const points=raw.map(vector);if(points.length<2)return null;
+ // Sample each span independently so even a short, sharp elbow stays at its control point.
+ const group=new T.Group();group.userData.entity=c.id;
+ group.add(cableTube(points,c.width/2,c.color));
+ if(raw.obstructed&&raw.blockedSegments?.length){
+  for(const span of raw.blockedSegments){
+   const m=cableTube(span.map(vector),Math.max(c.width*.68,.026),"#ff5a67");
+   m.userData.blocked=true;
+   group.add(m);
+  }
+ }
+ return group;
 }
 function disposeGroup(group){const materials=new Set();group.traverse(o=>{if(o.userData.sharedCabinet)return;o.geometry?.dispose();if(o.material)materials.add(o.material)});materials.forEach(m=>m.dispose());group.clear()}
 export function stageRenderer(scene,pathFor){
@@ -136,12 +147,12 @@ export function stageRenderer(scene,pathFor){
  const projector=floodProjector();
  const plantObjects=new Map();
  const cabinetCache=new Map(),cabinetMaterial=new T.MeshStandardMaterial({vertexColors:true,roughness:.75});
- let visibilityKey=null,visibilitySel=null,visibilityWiring=null,pulseKey=null,selected=null,paths=[],pulseCount=0;
+ let visibilityKey=null,visibilitySel=null,visibilityWiring=null,visibilityFilter=null,pulseKey=null,selected=null,paths=[],pulseCount=0;
  const pulseGeo=new T.BufferGeometry(),pulseMat=new T.PointsMaterial({color:"#fff1ac",size:.095,sizeAttenuation:true,transparent:true,opacity:.94,depthWrite:false});
  const pulseMesh=new T.Points(pulseGeo,pulseMat);pulseMesh.frustumCulled=false;scene.add(pulseMesh);
  function energy(state,time){
   if(pulseKey!==state.design||selected!==state.sel){pulseKey=state.design;selected=state.sel;
-   paths=(state.design&&selected?controllerCords(state.design,selected,pathFor):[]).filter(r=>r.active&&r.points.length>=2).map(({points})=>{
+   paths=(state.design&&selected?controllerCords(state.design,selected,pathFor):[]).filter(r=>r.active&&r.points.length>=2&&!r.points.obstructed).map(({points})=>{
     const vertices=points.map(vector),distance=[0];for(let i=1;i<vertices.length;i++)distance.push(distance[i-1]+vertices[i].distanceTo(vertices[i-1]));
     const length=distance.at(-1);return {vertices,distance,length,count:Math.min(18,Math.max(1,Math.ceil(length/2.8)))}
    }).filter(p=>p.length>.001);
@@ -194,9 +205,10 @@ export function stageRenderer(scene,pathFor){
     faces.push({a:p[j],b:p[k],c:p[l],day:tint?.getHexString(),night:tint?.multiplyScalar(.42).getHexString(),material:o.material,object:o,wiring:root===wires,glow:glow?(glow.getX(j)+glow.getX(k)+glow.getX(l))/3:null})}
   })}}
  }
- function update(state,color,time){energy(state,time);wires.visible=state.wiring||!!state.design?.devices.some(d=>d.id===state.sel);
-  if(visibilityKey!==state.design||visibilitySel!==state.sel||visibilityWiring!==state.wiring){visibilityKey=state.design;visibilitySel=state.sel;visibilityWiring=state.wiring;
-  for(const g of wires.children){const c=wireRecords.get(g.userData.entity);if(!c)continue;const hasBox=state.design.devices.some(d=>d.id===state.sel);const focus=c.id===state.sel||connected(c,state.sel,state.design);g.visible=(state.wiring&&!c.inferred)||focus;const mat=g.children[0].material;mat.color.set(c.color).multiplyScalar(hasBox&&!focus?.26:focus?1.55:1)}}
+ function update(state,color,time){energy(state,time);const selCable=wireRecords.has(state.sel);wires.visible=state.wiring||selCable||!!state.design?.devices.some(d=>d.id===state.sel);
+  const filter=state.wiringFilter||"all";
+  if(visibilityKey!==state.design||visibilitySel!==state.sel||visibilityWiring!==state.wiring||visibilityFilter!==filter){visibilityKey=state.design;visibilitySel=state.sel;visibilityWiring=state.wiring;visibilityFilter=filter;
+  for(const g of wires.children){const c=wireRecords.get(g.userData.entity);if(!c)continue;const hasBox=state.design.devices.some(d=>d.id===state.sel);const focus=c.id===state.sel||connected(c,state.sel,state.design);const matches=filter==="all"||cableGroup(c.kind)===filter;g.visible=(focus&&matches)||(state.wiring&&!c.inferred&&matches)||c.id===state.sel;const mat=g.children[0].material;mat.color.set(c.color).multiplyScalar(hasBox&&!focus?.26:focus?1.55:1)}}
   for(const {f,mat,lens,light} of emitters){const c=color(f,0,time,state.play);mat.uniforms.tint.value.copy(c);mat.uniforms.gain.value=state.night?1:.62;lens.color.copy(c);
    const u=projector.entry(light)?.material.uniforms;if(u){u.tint.value.copy(c);u.gain.value=mat.uniforms.gain.value}}
  }

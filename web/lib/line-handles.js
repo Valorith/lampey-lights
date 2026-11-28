@@ -42,3 +42,83 @@ export function lineHandles(waypoints,path,{fixed=[],insertable=true,spacing=1.1
  }
  return handles;
 }
+
+// Find the closest point along a cable's drawn route in screen space, plus the
+// waypoint insertion index that owns that stretch. Powers hover-to-insert beads
+// and easy screen-space cable picking.
+export function locateOnRoute(waypoints,path,x,y,toScreen,maxPx=16){
+ const route=path?.length>1?path:waypoints;
+ if(!route||route.length<2||waypoints.length<2)return null;
+ const cum=[0];for(let i=1;i<route.length;i++)cum.push(cum[i-1]+dist(route[i],route[i-1]));
+ let seg=1;const along=waypoints.map(p=>{const hit=project(p,route,cum,seg);seg=hit.seg;return hit.s});
+ let best=null;
+ const projected=route.map(toScreen);
+ for(let i=1;i<route.length;i++){
+  const sa=projected[i-1],sb=projected[i];
+  if(sa.z<-1||sa.z>1||sb.z<-1||sb.z>1)continue;
+  const dx=sb.x-sa.x,dy=sb.y-sa.y,l2=dx*dx+dy*dy;
+  const t=l2>1e-6?Math.max(0,Math.min(1,((x-sa.x)*dx+(y-sa.y)*dy)/l2)):0;
+  const px=sa.x+dx*t,py=sa.y+dy*t,d=Math.hypot(x-px,y-py);
+  if(d>maxPx)continue;
+  const z=sa.z+(sb.z-sa.z)*t;
+  if(!best||d<best.d-1||(Math.abs(d-best.d)<=1&&z<best.z)){
+   const s=cum[i-1]+(cum[i]-cum[i-1])*t;
+   let index=waypoints.length-1;
+   for(let w=1;w<waypoints.length;w++){if(s<=along[w]+1e-4){index=w;break}}
+   const point=route[i-1].map((v,k)=>v+(route[i][k]-v)*t);
+   best={d,z,x:px,y:py,s,index,point};
+  }
+ }
+ return best;
+}
+
+// Snap a dragged point cleanly beside another cable's run with a side-by-side
+// parallel offset so bundled wires sit next to each other instead of overlapping.
+export function parallelBundlePoint(cursor,normal,otherPath,radiusA=.02,radiusB=.02,maxDist=.22){
+ if(!cursor||!otherPath||otherPath.length<2)return null;
+ let best=null;
+ for(let i=1;i<otherPath.length;i++){
+  const a=otherPath[i-1],b=otherPath[i],ab=[b[0]-a[0],b[1]-a[1],b[2]-a[2]];
+  const l2=ab[0]**2+ab[1]**2+ab[2]**2;if(l2<1e-8)continue;
+  const t=Math.max(0,Math.min(1,((cursor[0]-a[0])*ab[0]+(cursor[1]-a[1])*ab[1]+(cursor[2]-a[2])*ab[2])/l2));
+  const q=[a[0]+ab[0]*t,a[1]+ab[1]*t,a[2]+ab[2]*t];
+  const d=dist(cursor,q);
+  if(d<maxDist&&(!best||d<best.d)){const len=Math.sqrt(l2);best={d,q,dir:[ab[0]/len,ab[1]/len,ab[2]/len]}}
+ }
+ if(!best)return null;
+ const n=normal&&Math.hypot(...normal)>.1?normal:[0,1,0];
+ const nl=Math.hypot(...n)||1,un=[n[0]/nl,n[1]/nl,n[2]/nl];
+ let side=[un[1]*best.dir[2]-un[2]*best.dir[1],un[2]*best.dir[0]-un[0]*best.dir[2],un[0]*best.dir[1]-un[1]*best.dir[0]];
+ let sl=Math.hypot(...side);
+ if(sl<.15){side=[best.dir[2],0,-best.dir[0]];sl=Math.hypot(...side);if(sl<.15)side=[1,0,0];else side=side.map(v=>v/sl)}
+ else side=side.map(v=>v/sl);
+ const delta=[cursor[0]-best.q[0],cursor[1]-best.q[1],cursor[2]-best.q[2]];
+ const sign=(delta[0]*side[0]+delta[1]*side[1]+delta[2]*side[2])<0?-1:1;
+ const gap=radiusA+radiusB+.016;
+ return {
+  distance:best.d,
+  anchor:best.q,
+  point:[best.q[0]+side[0]*gap*sign,best.q[1]+side[1]*gap*sign,best.q[2]+side[2]*gap*sign],
+  normal:un
+ };
+}
+
+// Drop redundant near-collinear interior bends so hand-edited or estimated routes stay tidy.
+export function tidyWaypoints(points,normals=[],tolerance=.035){
+ if(!points||points.length<=2)return {points:points?points.slice():[],normals:normals?normals.slice():[]};
+ const outPts=[points[0]],outNorms=[normals?.[0]??null];
+ for(let i=1;i<points.length-1;i++){
+  const a=outPts.at(-1),b=points[i],c=points[i+1];
+  const ac=[c[0]-a[0],c[1]-a[1],c[2]-a[2]],len=Math.hypot(...ac);
+  const ab=[b[0]-a[0],b[1]-a[1],b[2]-a[2]];
+  if(Math.hypot(...ab)<.03)continue;
+  if(len>1e-5){
+   const t=(ab[0]*ac[0]+ab[1]*ac[1]+ab[2]*ac[2])/(len*len);
+   const proj=[a[0]+ac[0]*t,a[1]+ac[1]*t,a[2]+ac[2]*t];
+   if(t>=0&&t<=1&&dist(b,proj)<tolerance)continue;
+  }
+  outPts.push(b);outNorms.push(normals?.[i]??null);
+ }
+ outPts.push(points.at(-1));outNorms.push(normals?.[points.length-1]??null);
+ return {points:outPts,normals:outNorms};
+}
