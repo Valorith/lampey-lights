@@ -51,3 +51,18 @@ test("Ctrl-wheel scales and Alt-wheel rotates exclusively inside the scene",()=>
   assert.equal(downstream,5);
  }finally{dispose();delete globalThis.window;delete globalThis.cancelAnimationFrame}
 });
+
+test("the wheel uses the selection's transform target when one is provided",()=>{
+ const surface=new EventTarget(),viewport=new EventTarget();viewport.dataset={};
+ globalThis.window=new EventTarget();globalThis.cancelAnimationFrame=()=>{};
+ let wheelListener;const original=viewport.addEventListener.bind(viewport);
+ viewport.addEventListener=(name,listener,opts)=>{if(name==="wheel")wheelListener=listener;original(name,listener,opts)};
+ const target={row:{id:"b",locked:false}},seen=[];
+ const dispose=bindPropGestures(surface,viewport,{selected:()=>null,transformTarget:()=>target,scale:prop=>seen.push(prop)});
+ try{
+  const event=new Event("wheel",{cancelable:true});
+  Object.defineProperties(event,{target:{value:surface},ctrlKey:{value:true},altKey:{value:false},deltaY:{value:-120},deltaMode:{value:0}});
+  event.stopImmediatePropagation=()=>{};wheelListener(event);
+  assert.deepEqual(seen,[target]);
+ }finally{dispose();delete globalThis.window;delete globalThis.cancelAnimationFrame}
+});

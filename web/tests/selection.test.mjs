@@ -4,7 +4,7 @@ import {BoxGeometry,Mesh} from "three";
 import {defaultFixture,sample,showSchema} from "../lib/show.js";
 import {mountedFixture} from "../lib/garden.js";
 import {defaultCable,cableGroup,dataCableKind} from "../lib/stage.js";
-import {copyRows,moveRows,nextName,pasteRows,removeRows,selectionCentre} from "../lib/selection.js";
+import {copyRows,moveRows,nextName,pasteRows,removeRows,selectionCentre,setIcicleDrop,transformRows} from "../lib/selection.js";
 import {lineHandles,locateOnRoute,parallelBundlePoint,tidyWaypoints} from "../lib/line-handles.js";
 import {propertySurface} from "../lib/surface-fit.js";
 import {bindPropGestures} from "../components/prop-gestures.js";
@@ -160,4 +160,29 @@ test("devices support visible flag and duplicating strands or ground-seated tree
  const tCopy=tPasted.design.plants.find(p=>p.id===tPasted.ids[0]);
  assert.deepEqual(tCopy.point,[tree.point[0]+2,-1.2,tree.point[2]]);
  assert.ok(showSchema.parse(tPasted.design));
+});
+
+test("scaling or turning a multi-selection changes every unlocked prop by the same amount",()=>{
+ const design=showSchema.parse(sample());
+ const a=prop(design,{size:1}),b=prop(design,{size:2,rotation:350}),locked=prop(design,{size:1,locked:true});
+ design.fixtures.push(a,b,locked);
+ const plant=design.plants[0],box=design.devices.find(d=>d.point),strand=design.fixtures.find(f=>f.shape==="run"&&f.points.length);
+ const ids=[a.id,b.id,locked.id,plant.id,box.id,strand.id];
+ const scaled=transformRows(design,ids,"scale",1.5),row=id=>scaled.fixtures.find(f=>f.id===id);
+ assert.equal(row(a.id).size,1.5);assert.equal(row(b.id).size,3);
+ assert.equal(row(locked.id),locked);assert.equal(row(strand.id),strand);
+ assert.ok(Math.abs(scaled.plants.find(p=>p.id===plant.id).height-plant.height*1.5)<1e-9);
+ assert.equal(scaled.devices.find(d=>d.id===box.id).scale,(box.scale??1)*1.5);
+ const turned=transformRows(design,ids,"rotate",15);
+ assert.equal(turned.fixtures.find(f=>f.id===a.id).rotation,15);
+ assert.equal(turned.fixtures.find(f=>f.id===b.id).rotation,5);
+ assert.equal(transformRows(design,[strand.id],"scale",2),design);
+});
+
+test("icicle length applies to every unlocked icicle strand in the selection",()=>{
+ const design=showSchema.parse(sample());
+ const ice=over=>({...defaultFixture(),id:"ice-"+(++n),shape:"run",points:[[0,2.5,1],[3,2.5,1]],icicle:.15,...over});
+ const a=ice(),b=ice({icicle:.3}),locked=ice({locked:true});design.fixtures.push(a,b,locked);
+ const next=setIcicleDrop(design,[a.id,b.id,locked.id],.45),drop=id=>next.fixtures.find(f=>f.id===id).icicle;
+ assert.equal(drop(a.id),.45);assert.equal(drop(b.id),.45);assert.equal(drop(locked.id),.15);
 });

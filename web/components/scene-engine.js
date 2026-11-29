@@ -1069,6 +1069,12 @@ export function createScene(host,events){
   },
   preview:target=>events.propPreview(target),
   commit:(prop,rows)=>events.propDrop(prop,rows),
+  // The wheel scales or turns the whole selection; any unlocked prop in it can stand in for the group.
+  transformTarget(){
+   if(state.mode!=="select")return null;
+   const ids=state.multi?.length>1?[state.sel,...state.multi]:[state.sel],props=ids.map(id=>sceneProp(state.savedDesign,id)).filter(Boolean);
+   return props.find(p=>!p.row.locked)||props[0]||null;
+  },
   scale:(prop,factor)=>events.propTransform(prop,"scale",factor),
   rotate:(prop,degrees)=>events.propTransform(prop,"rotate",degrees)
  });

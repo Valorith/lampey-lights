@@ -46,7 +46,7 @@ export function bindPropGestures(surface,viewport,actions){
  function key(event){if(drag&&event.key==="Escape"){consume(event);clear()}}
  function wheel(event){
   if(!(event.ctrlKey||event.altKey)||event.target!==surface||!event.cancelable)return;
-  const prop=actions.selected();if(!prop)return;
+  const prop=(actions.transformTarget||actions.selected)();if(!prop)return;
   // Reserve the wheel before the browser's page zoom or the camera's dolly handler.
   consume(event);
   if(prop.row.locked||drag||!event.deltaY||(event.ctrlKey&&event.altKey))return;

@@ -1,7 +1,7 @@
 import {mountedFixture} from "./garden.js";
 import {detachCables} from "./stage.js";
 import {seriesName,wallYaw} from "./draw-tools.js";
-import {updateProp} from "./prop-transform.js";
+import {rotateProp,scaleProp,sceneProp,updateProp} from "./prop-transform.js";
 import {syncVisualGroupGeometry} from "./visual-merge.js";
 
 // Multi-item editing: copy, paste, move, and remove scene items as a group.
@@ -49,6 +49,20 @@ export function applyRows(design,rows){
   next={...synced,fixtures:synced.fixtures.map(f=>touchedIds.has(f.id)&&f.id!==row.id?next.fixtures.find(x=>x.id===f.id)||f:f)};
  }
  return next;
+}
+
+// Scale or turn every unlocked prop in the selection by the same relative amount.
+export function transformRows(design,ids,operation,amount){
+ const rows=[...new Set(ids)].map(id=>sceneProp(design,id)).filter(Boolean)
+  .map(prop=>({group:prop.group,old:prop.row,row:operation==="rotate"?rotateProp(prop,amount):scaleProp(prop,amount)}))
+  .filter(r=>r.row!==r.old).map(({group,row})=>({group,row}));
+ return rows.length?applyRows(design,rows):design;
+}
+
+// Set the icicle drop on every unlocked icicle strand in the selection.
+export function setIcicleDrop(design,ids,drop){
+ const rows=ids.map(id=>findRow(design,id)).filter(hit=>hit?.group==="fixtures"&&!hit.row.locked&&hit.row.shape==="run"&&hit.row.icicle>0&&hit.row.icicle!==drop).map(({group,row})=>({group,row:{...row,icicle:drop}}));
+ return rows.length?applyRows(design,rows):design;
 }
 
 export function moveRows(design,ids,delta,ground){
