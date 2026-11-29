@@ -113,6 +113,12 @@ export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenM
  const placedFixtures=useMemo(()=>(design?.fixtures||[]).filter(f=>f.points?.length>0),[design]);
  const matchedPlacedCount=useMemo(()=>placedFixtures.filter(f=>bindings.get(f.id)?.prop).length,[placedFixtures,bindings]);
 
+ // Set folder-picker attributes via DOM ref for warning-free cross-browser support.
+ useEffect(()=>{
+  const el=folderInput.current;
+  if(el){el.webkitdirectory=true;el.directory=true}
+ },[]);
+
  // Track fullscreen state for the visualizer dock.
  useEffect(()=>{
   const fn=()=>setIsFull(document.fullscreenElement===previewDockRef.current);
@@ -303,8 +309,6 @@ export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenM
    type="file"
    hidden
    multiple
-   webkitdirectory=""
-   directory=""
    onChange={e=>{if(e.target.files?.length)handleFiles(e.target.files);e.target.value=""}}
   />
 

@@ -206,7 +206,8 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
  const [picked,pick]=useState(""),[drag,setDrag]=useState(null),[aim,setAim]=useState("");
  const [landed,setLanded]=useState([]),[picker,setPicker]=useState(null),[focus,setFocus]=useState(null),[editing,setEditing]=useState("");
  const [cursor,setCursor]=useState(""),[menu,setMenu]=useState(null),[lorDlg,setLorDlg]=useState(false);
- const lorFileRef=useRef(null);
+ const lorFileRef=useRef(null), lorFolderRef=useRef(null);
+ useEffect(()=>{if(lorFolderRef.current){lorFolderRef.current.webkitdirectory=true;lorFolderRef.current.directory=true}},[]);
  const rootRef=useRef(null),mainRef=useRef(null),binRef=useRef(null),ghostRef=useRef(null),searchRef=useRef(null),crossRef=useRef(null);
  const flight=useRef([]),pointer=useRef({row:"",col:0,fx:""}),refocus=useRef(false);
  const [engine]=useState(createDragEngine);
@@ -606,10 +607,12 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
   try{
    const res=await lor?.importFiles(fileList);
    if(!res)return;
-   const loadedSeq=res.show?null:null;
-   setLorDlg(true);
-   notify(`Loaded ${res.count} LOR file${res.count===1?"":"s"} — choose Replace or Merge to populate the matrix`,false,false);
-   return loadedSeq;
+   if(res.count>0){
+    setLorDlg(true);
+    notify(`Loaded ${res.count} LOR file${res.count===1?"":"s"} — choose Replace or Merge to populate the matrix`,false,false);
+   }else{
+    notify("No LOR sequence or preview found in the selected files.",true,false);
+   }
   }catch(err){
    notify(err?.message||"Could not import LOR file",true,false);
   }
@@ -659,6 +662,7 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
     </div>
    </header>
    <input ref={lorFileRef} type="file" hidden multiple accept=".loredit,.lms,.las,.lorprev,.xml,.lss,.zip" onChange={e=>{if(e.target.files?.length)importLorFilesToMatrix(e.target.files);e.target.value=""}}/>
+   <input ref={lorFolderRef} type="file" hidden multiple onChange={e=>{if(e.target.files?.length)importLorFilesToMatrix(e.target.files);e.target.value=""}}/>
 
    {pages>1&&<nav className="mxPages" aria-label="Output columns">{Array.from({length:pages},(_,p)=>{
     const a=p*pageCols+1,b=Math.min((p+1)*pageCols,maxPorts),busy=groups.some(g=>range(a,b).some(n=>g.outputs.has(n)));
@@ -717,7 +721,8 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
      <small>Keeps your existing boxes and fixtures, adding any missing LOR networks, boxes, and outputs.</small>
      <div className="apply3dBtns">
       <button type="button" onClick={()=>populateFromPreview(lor.activeSeq.preview,{replaceControllers:false})}><I n="plus" size={14}/>Merge into Matrix</button>
-      <button type="button" onClick={()=>lorFileRef.current?.click()}><I n="upload" size={14}/>Choose other LOR file…</button>
+      <button type="button" onClick={()=>lorFileRef.current?.click()}><I n="upload" size={14}/>Files / .zip…</button>
+      <button type="button" onClick={()=>lorFolderRef.current?.click()}><I n="folder" size={14}/>Folder…</button>
      </div>
     </div>
    </div>
