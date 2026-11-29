@@ -159,4 +159,10 @@ test("per-corner smoothing rounds open bends even when another bend sits tight a
  assert.ok(!path.obstructed);
  assert.ok(path.length>cord.points.length,"open corner still gets smoothed");
 });
+test("a ground cord crossing the sloped front lawn and driveway retaining wall stays unobstructed",()=>{
+ const hitDown=(x,z)=>{const h=actual.cast(new Vector3(x,12,z),new Vector3(0,-1,0),20);return h.point.clone().addScaledVector(h.normal,.045).toArray()};
+ const path=actual.route([hitDown(-2,4.8),hitDown(6.2,4.8),hitDown(10.2,-3)],{radius:.02});
+ assert.ok(!path.obstructed,"crosses sloped front lawn and driveway retaining wall cleanly");
+ assert.ok(measuredLength(path)>10);
+});
 

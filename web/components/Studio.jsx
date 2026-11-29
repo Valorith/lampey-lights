@@ -51,7 +51,7 @@ export default function Studio(){
  const engine=useRef(null),file=useRef(null);const issues=useMemo(()=>design?review(design):[],[design]);
  const f=design?.fixtures.find(v=>v.id===sel);
  const d=design?.devices.find(row=>row.id===sel),p=design?.plants?.find(row=>row.id===sel),c=useMemo(()=>design?(routes?.cables(design)??sceneCables(design)).find(row=>row.id===sel):null,[design,sel,routes]);
- const cableMeta=useMemo(()=>{if(mode!=="cable"||!pending||!design)return {};const ends=endpoints(design),start=ends.find(e=>e.id===pending.from)?.point||null,end=ends.find(e=>e.id===pending.to)?.point||null;return {cableStart:start,cableMid:draft,cableEnd:end,cablePrev:draft.at(-1)||start,cableId:pending.id,cableWidth:pending.width,cableAttachment:pending.attachment||"surface"}},[mode,pending,design,draft]);
+ const cableMeta=useMemo(()=>{if(mode!=="cable"||!pending||!design)return {};const ends=endpoints(design),start=ends.find(e=>e.id===pending.from)?.point||null,end=ends.find(e=>e.id===pending.to)?.point||null;return {cableStart:start,cableMid:draft,cableEnd:end,cablePrev:draft.at(-1)||start,cableFrom:pending.from||"",cableTo:pending.to||"",cableId:pending.id,cableWidth:pending.width,cableAttachment:pending.attachment||"surface",cablePending:pending,cableNormals:[...draftNormals.current]}},[mode,pending,design,draft]);
  const cableDraft=useMemo(()=>{if(mode!=="cable"||!pending||!design)return draft;return [cableMeta.cableStart,...draft,cableMeta.cableEnd].filter(Boolean)},[mode,pending,design,draft,cableMeta]);
  const ghost=useMemo(()=>!pending?null:mode==="draw"?{color:pending.color,count:pending.count,spacing:series?spacing:0}:mode==="prop"?{...pending,yaw:turn??pending.yaw,autoYaw:turn===null&&pending.shape!=="flood"}:mode==="plant"?pending:null,[pending,mode,series,spacing,turn]);
  const sceneState=useMemo(()=>({active:tab==="Layout",lift,design:sceneDesign,savedDesign:design,sel,multi:selection,boxSelect:boxTool,gizmo:axes,hover,night,play,labels,wiring,wiringFilter,mode,tool:drawTools[tool]?tool:"path",toolOpts,ghost,draft:cableDraft,routeStyle:mode==="cable"?pending?.style:null,routeSag:pending?.sag,routeColor:pending?.color,...cableMeta}),[tab,lift,sceneDesign,design,sel,selection,boxTool,axes,hover,night,play,labels,wiring,wiringFilter,mode,tool,toolOpts,ghost,cableDraft,pending,cableMeta]);
@@ -178,7 +178,25 @@ export default function Studio(){
  }
  function place(v,normal,meta={}){if(mode==="aim"){upsert("fixtures",aimAt(pending,v));reset();return}
  if(mode==="plant"){placePlant(pending,v,meta.shift);return}
- if(mode==="cable"){if(cableDraft.length<160){draftNormals.current.push(lift?null:normal);setDraft(a=>[...a,[v[0],v[1]+lift,v[2]]])}return}
+ if(mode==="cable"){
+  if(meta.plugId){
+   if(!pending.from&&!draft.length){setPending(p=>({...p,from:meta.plugId}));return}
+   if(!pending.to&&meta.plugId!==pending.from){
+    const rawPts=[...(cableMeta.cableStart?[cableMeta.cableStart]:[]),...draft,v];
+    const rawNorms=[...(pending.from?[null]:[]),...draftNormals.current,null];
+    const keep=rawPts.map((pt,i)=>!i||Math.hypot(...pt.map((n,k)=>n-rawPts[i-1][k]))>.05);
+    const pts=rawPts.filter((_,i)=>keep[i]),normals=rawNorms.filter((_,i)=>keep[i]);
+    if(pts.length>=2){
+     const row={...pending,to:meta.plugId,points:pts,normals};
+     upsert("cables",row);pick(row.id);reset();
+     if(routes?.cable(row,design)?.obstructed)toast("Drag the red span around the corner to clear it",{id:"cord-blocked"});
+     return;
+    }
+   }
+  }
+  if(cableDraft.length<160){draftNormals.current.push(lift?null:normal);setDraft(a=>[...a,[v[0],v[1]+lift,v[2]]])}
+  return;
+ }
  if(mode==="draw"){if(meta.close){addStrand([...draft,draft[0]],[...draftNormals.current,draftNormals.current[0]]);return}if(draft.length<160){draftNormals.current.push(normal);setDraft(a=>[...a,v])}return}
  if(mode==="prop"&&pending){
   // Flat props turn to face out of the wall they land on unless the turn was set by hand.
@@ -208,7 +226,7 @@ export default function Studio(){
   if(mode==="draw"){addStrand(draft,[...draftNormals.current]);return}
   if(!pending||cableDraft.length<2)return;
   const rawNormals=[...(pending.from?[null]:[]),...draftNormals.current,...(pending.to?[null]:[])];
-  const keep=cableDraft.map((pt,i)=>!i||Math.hypot(...pt.map((n,k)=>n-cableDraft[i-1][k]))>.01);
+  const keep=cableDraft.map((pt,i)=>!i||Math.hypot(...pt.map((n,k)=>n-cableDraft[i-1][k]))>.05);
   const pts=cableDraft.filter((_,i)=>keep[i]),normals=rawNormals.filter((_,i)=>keep[i]);
   if(pts.length<2)return;
   const row={...pending,points:pts,normals};
@@ -396,7 +414,7 @@ export default function Studio(){
     {many&&mode==="select"&&(()=>{const rows=rowsFor(selection),locks=rows.filter(r=>r.group!=="cables"),locked=locks.length>0&&locks.every(r=>r.row.locked),shown=rows.some(r=>r.group!=="devices"&&r.row.visible);return <div className="selection" key="many"><span className="selIcon"><I n="layers"/></span><div className="selText"><strong>{rows.length} selected</strong><small>{describeRows(rows)}</small></div><span className="divider"/>{locks.length>0&&<Tool n={locked?"lock":"unlock"} label={locked?"Unlock all":"Lock all"} action={()=>lockMany(!locked)}/>}<Tool n="target" label="Frame in view" tip="Frame · F" action={()=>frame()}/><Tool n="copy" label="Duplicate" tip="Duplicate · Ctrl D" action={duplicateMany}/><Tool n={shown?"eye":"eyeOff"} label={shown?"Hide":"Show"} tip={(shown?"Hide":"Show")+" · H"} action={toggleSelection}/><Tool n="trash" label="Remove" tip="Remove · Del" className="dangerTool" action={removeMany}/><Tool n="x" label="Deselect" tip="Deselect · Esc" action={()=>pick("")}/></div>})()}
     {!many&&f&&mode==="select"&&<div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}</small></div><button onClick={()=>edit(f)}><I n="edit" size={15}/>Edit</button>{f.shape==="flood"&&f.points.length>0&&<button onClick={()=>begin(f,"aim")}><I n="target" size={15}/>Aim</button>}{f.plant&&<button onClick={()=>plantLights(null,f)}>Mounting</button>}{f.points.length>0&&!f.plant?<button disabled={f.locked} onClick={()=>setMode("edit")}><I n="move" size={15}/>Move points</button>:!f.points.length&&<button className="primary" onClick={()=>begin(f,f.shape==="run"?"draw":"prop")}><I n="pin" size={15}/>Place</button>}{tail(f,"fixtures",!f.plant)}</div>}
     {!many&&mode==="select"&&p&&<div className="selection" key={p.id}><span className="selIcon"><I n="tree"/></span><div className="selText"><strong>{p.name}</strong><small>{species[p.kind]} · {feet(p.height)}</small></div><button onClick={()=>plantLights(p)}><I n="strand" size={15}/>Mount lights</button><button onClick={()=>dlg({kind:"plant",v:p})}><I n="edit" size={15}/>Edit</button><button disabled={p.locked} onClick={()=>begin(p,"plant")}><I n="move" size={15}/>Move</button>{tail(p,"plants",true)}</div>}
-    {!many&&mode==="select"&&c&&(()=>{const cPath=routes?.cable(c,design),blocked=!!cPath?.obstructed,editable=routes?.editableCable(c,design)??c,ptSelected=activePt?.id===c.id;return <div className="selection" key={c.id}><i className="wire big" style={{"--c":blocked?"#ff5a67":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{blocked?"Clips model · pull red span around corner":(c.inferred?"Estimated · ":"")+cordLabel(c,cPath)+" · "+cableKinds[c.kind].name}</small></div><button onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><button onClick={()=>begin(editable,"cable")}><I n="cable" size={15}/>Redraw</button>{editable.points.length>2&&<button onClick={()=>tidyCable(c)}>Tidy</button>}{ptSelected&&<button className="danger" onClick={()=>engine.current?.removeSelectedWaypoint()}>Remove pt</button>}{tail(c,c.inferred?null:"cables",false)}</div>})()}
+    {!many&&mode==="select"&&c&&(()=>{const cPath=routes?.cable(c,design),blocked=!!cPath?.obstructed,editable=routes?.editableCable(c,design)??c,ptSelected=activePt?.id===c.id,styles=["corners","smooth","hanging"],nextStyle=styles[(styles.indexOf(c.style)+1)%styles.length],styleLabel={corners:"Straight",smooth:"Smooth",hanging:"Hanging"}[c.style]||"Straight";return <div className="selection" key={c.id}><i className="wire big" style={{"--c":blocked?"#ff5a67":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{blocked?"Clips model · pull red span around corner":(c.inferred?"Estimated · ":"")+cordLabel(c,cPath)+" · "+cableKinds[c.kind].name}</small></div><button onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><button data-tip="Switch route shape" onClick={()=>upsert("cables",{...editable,style:nextStyle})}>{styleLabel}</button><button onClick={()=>begin(editable,"cable")}><I n="cable" size={15}/>Redraw</button>{editable.points.length>2&&<button onClick={()=>tidyCable(c)}>Tidy</button>}{ptSelected&&<button className="danger" onClick={()=>engine.current?.removeSelectedWaypoint()}>Remove pt</button>}{tail(c,c.inferred?null:"cables",false)}</div>})()}
     {mode==="draw"&&pending?<DrawBar tool={sceneState.tool} setTool={chooseTool} opts={toolOpts} setOpts={setToolOpts} fixture={pending} setFixture={setPending} preset={preset} setPreset={choosePreset} spacing={spacing} setSpacing={setSpacing} series={series} points={draft.length} back={back} finish={finish} done={reset}/>:
     mode==="prop"&&pending?<PropBar fixture={pending} setFixture={setPending} turn={turn} setTurn={setTurn} repeat={repeat} setRepeat={setRepeat} cancel={reset}/>:
     <div className={"dock"+(mode==="select"?"":" busy")} key={mode==="select"?"idle":"busy"}>{mode==="select"?<>

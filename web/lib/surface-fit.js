@@ -192,23 +192,36 @@ export function propertySurface(meshes){
   const delta=b.clone().sub(a),tangent=delta.clone().addScaledVector(n,-delta.dot(n)),length=tangent.length();
   if(length<.03)return null;tangent.divideScalar(length);
   const sideways=new Vector3().crossVectors(tangent,n).normalize(),margin=gap+radius;
-  const crossed=cast(a,delta.clone().normalize(),delta.length());
-  const headroom=crossed?Math.max(.42,Math.min(12,delta.length()+.35)):.40;
+  const chordLen=delta.length(),chordDir=delta.clone().divideScalar(chordLen);
+  // Collect every mesh the straight chord passes through (steps, retaining walls,
+  // sloped lawn) without grabbing unrelated high overhangs like porch roofs.
+  const crossedOwners=new Set();
+  for(let step=0,at=0;step<12&&at<chordLen-.01;step++){
+   const h=cast(a.clone().addScaledVector(chordDir,at),chordDir,chordLen-at,false);
+   if(!h)break;
+   if(h.owner)crossedOwners.add(h.owner);
+   at+=Math.max(h.distance+.03,.03);
+  }
+  const headroom=crossedOwners.size?Math.max(.42,Math.min(12,chordLen+.35)):.40;
   const box=new Box3().setFromPoints([a,b,a.clone().addScaledVector(n,headroom),b.clone().addScaledVector(n,headroom),a.clone().addScaledVector(n,-.18),b.clone().addScaledVector(n,-.18)]).expandByScalar(margin);
   const spans=[],stops=new Set([0,1]);
   function visit(node){
    if(!node.box.intersectsBox(box))return;if(!node.tris){visit(node.left);visit(node.right);return}
-   for(const v of node.tris){const facing=v.n.dot(n);if(facing<.12||!box.intersectsBox(v.box))continue;
+   for(const v of node.tris){const facing=v.n.dot(n);if(facing<-.12||!box.intersectsBox(v.box))continue;
     const tri=v.tri,verts=[tri.a,tri.b,tri.c],ds=verts.map(p=>p.clone().sub(a).dot(sideways)),hits=[];
     for(let i=0;i<3;i++){const j=(i+1)%3;if(Math.abs(ds[i])<1e-7)hits.push(verts[i]);
      if(ds[i]*ds[j]<-1e-14)hits.push(verts[i].clone().lerp(verts[j],ds[i]/(ds[i]-ds[j])))}
     if(hits.length<2)continue;
     const samples=hits.map(p=>{const q=p.clone().sub(a),t=q.dot(tangent)/length;return {t,h:q.dot(n)-delta.dot(n)*t}}).sort((p,q)=>p.t-q.t);
-    const first=samples[0],last=samples.at(-1),dt=last.t-first.t;if(dt<1e-8)continue;
-    if(Math.min(first.h,last.h)>.40&&v.owner!==crossed?.owner)continue;
+    const first=samples[0],last=samples.at(-1),dt=last.t-first.t;
+    if(facing<.12){if(Math.max(first.h,last.h)>.35)continue}
+    else if(dt<1e-8)continue;
+    if(Math.min(first.h,last.h)>.40&&!crossedOwners.has(v.owner))continue;
     if(Math.min(first.h,last.h)>headroom||Math.max(first.h,last.h)<-.18)continue;
     const lo=Math.max(0,first.t-margin/length),hi=Math.min(1,last.t+margin/length);if(hi<=lo)continue;
-    const top=t=>first.h+(last.h-first.h)*Math.max(0,Math.min(1,(t-first.t)/dt))+margin/facing;
+    const top=facing>=.12
+     ?t=>first.h+(last.h-first.h)*Math.max(0,Math.min(1,(t-first.t)/dt))+margin/facing
+     :()=>Math.max(first.h,last.h)+margin;
     spans.push({lo,hi,top});stops.add(lo);stops.add(hi);
     if(first.t>0&&first.t<1)stops.add(first.t);if(last.t>0&&last.t<1)stops.add(last.t);
    }
@@ -313,6 +326,15 @@ export function propertySurface(meshes){
          const face=outer.point.clone().addScaledVector(dir,margin);
          const x=corner(pA,face,nA,dir),y=corner(pB,face,nB,dir);
          if(x&&y)tryChain([x,y]);
+        }
+       }
+       // Short-span step/cap overhang nudge (e.g. concrete step cheek or retaining wall cap).
+       if(!detour&&a.distanceTo(b)<1.2){
+        const mid=a.clone().lerp(b,.5);
+        for(const push of [nA,up,nB,side,side.clone().negate()]){
+         if(push.lengthSq()<.01)continue;
+         const d=push.clone().normalize();
+         for(const dist of [.06,.12,.22])tryChain([mid.clone().addScaledVector(d,dist)]);
         }
        }
       }
