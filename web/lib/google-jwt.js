@@ -38,5 +38,6 @@ export async function verifyGoogleIdToken(token,clientId,{getKeys=googleKeys,now
  if(!(claims.exp>secs-skew))throw new Error("Sign-in token expired");
  if(claims.iat&&claims.iat>secs+skew)throw new Error("Sign-in token is from the future");
  if(!claims.email||claims.email_verified!==true&&claims.email_verified!=="true")throw new Error("Google account email is not verified");
- return {sub:String(claims.sub),email:String(claims.email).toLowerCase(),name:claims.name?String(claims.name).slice(0,160):"",picture:claims.picture?String(claims.picture):""};
+ if(typeof claims.sub!=="string"||!claims.sub.trim())throw new Error("Google account ID is missing");
+ return {sub:claims.sub,email:String(claims.email).toLowerCase(),name:claims.name?String(claims.name).slice(0,160):"",picture:claims.picture?String(claims.picture):""};
 }

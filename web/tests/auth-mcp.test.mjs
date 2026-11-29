@@ -1,10 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {seedInitialOwner} from "../lib/initial-owner.js";
 import {sample,showSchema} from "../lib/show.js";
 import {anonymousRole,can,canAssign,tokenRoles} from "../lib/permissions.js";
 import {verifyGoogleIdToken} from "../lib/google-jwt.js";
 import {buildStrand,mountGuides,slicePath} from "../lib/strand-builder.js";
 import {handleRpc} from "../lib/mcp-server.js";
+
+test("only the configured Google identity can seed an empty membership table", async t => {
+ const sqlite = new DatabaseSync(":memory:");
+ t.after(() => sqlite.close());
+ sqlite.exec("CREATE TABLE members(email TEXT PRIMARY KEY, role TEXT, google_sub TEXT, created INTEGER)");
+ const db = {prepare: sql => ({bind: (...args) => ({run: () => sqlite.prepare(sql).run(...args)})})};
+ const owner = {email: "owner@example.test", sub: "verified-owner"};
+ const other = {email: "other@example.test", sub: "other-account"};
+ const members = () => sqlite.prepare("SELECT * FROM members").all().map(row => ({...row}));
+ await seedInitialOwner(db, undefined, owner, 1);
+ await seedInitialOwner(db, owner.email, other, 1);
+ assert.deepEqual(members(), []);
+ await seedInitialOwner(db, " OWNER@example.test ", owner, 2);
+ await seedInitialOwner(db, owner.email, owner, 3);
+ assert.deepEqual(members(), [{email:owner.email, role:"owner", google_sub:owner.sub, created:2}]);
+ sqlite.prepare("UPDATE members SET role = 'viewer' WHERE email = ?").run(owner.email);
+ await seedInitialOwner(db, owner.email, owner, 4);
+ await seedInitialOwner(db, other.email, other, 5);
+ assert.deepEqual(members(), [{email:owner.email, role:"viewer", google_sub:owner.sub, created:2}]);
+});
 
 test("roles grant permissions in order, and only owners manage admins",()=>{
  assert.equal(anonymousRole(false),"editor");
@@ -44,6 +66,7 @@ test("Google ID tokens are checked for signature, issuer, audience, expiry and a
  await fails({...good,iss:"https://evil.example"},/not issued by Google/);
  await fails({...good,exp:secs-3600},/expired/);
  await fails({...good,email_verified:false},/not verified/);
+ await fails({...good,sub:undefined},/account ID is missing/);
  await fails(good,/Unknown signing key/,{kid:"k2"});
  const forged=(await sign(good)).split(".");forged[1]=b64url(JSON.stringify({...good,email:"admin@example.com"}));
  await fails(good,/signature/,{token:forged.join(".")});

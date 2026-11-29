@@ -1,6 +1,7 @@
 import {env} from "cloudflare:workers";
 import {authEnabled,googleClientId} from "../../../lib/auth-config.js";
 import {verifyGoogleIdToken} from "../../../lib/google-jwt.js";
+import {seedInitialOwner} from "../../../lib/initial-owner.js";
 import {allowed,tokenRoles} from "../../../lib/permissions.js";
 import {drain,getPrincipal,json,newSecret,sameOrigin,sessionCookieHeader,sessionDays,sha256Hex,sessionCookie} from "../../../lib/auth-server";
 
@@ -19,7 +20,7 @@ export async function POST(req:Request){
  let who;
  try{who=await verifyGoogleIdToken(credential,googleClientId)}catch(e){return json({error:(e as Error).message},401)}
  const now=Date.now(),db=env.DB!;
- // Only existing members are updated; anyone else signs in as a viewer until an admin adds them.
+ await seedInitialOwner(db,env.INITIAL_OWNER_EMAIL,who,now);
  await db.prepare("UPDATE members SET name=?,google_sub=COALESCE(google_sub,?),last_seen=? WHERE email=? AND (google_sub IS NULL OR google_sub=?)").bind(who.name,who.sub,now,who.email,who.sub).run();
  const member=await db.prepare("SELECT google_sub FROM members WHERE email=?").bind(who.email).first<{google_sub:string|null}>();
  if(member&&member.google_sub&&member.google_sub!==who.sub)return json({error:"This email belongs to a different Google account"},403);
