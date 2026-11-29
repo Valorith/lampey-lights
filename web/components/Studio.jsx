@@ -15,7 +15,7 @@ import {useLorShow} from "../hooks/use-lor-show";
 import {createSceneFrameSampler} from "../lib/lor-engine";
 import {applyPatch,planPatch} from "../lib/matrix";
 import {newPlant,mountedFixture,species} from "../lib/garden";
-import {defaultCable,sceneCables,cablePoints,cableKinds,dataCableKind,measuredLength,cordLabel,endpoints,aimAt,detachCables} from "../lib/stage";
+import {defaultCable,sceneCables,cablePoints,cableKinds,dataCableKind,measuredLength,routeLength,cordLabel,endpoints,aimAt,detachCables} from "../lib/stage";
 import {tidyWaypoints} from "../lib/line-handles.js";
 import {Network,Patch,saveFile,exportPatch} from "./records";
 import {I,Tool,Kbd,Toaster,useToasts,usePref} from "./ui-kit";
@@ -24,6 +24,8 @@ import {CommandPalette,Shortcuts} from "./command-palette";
 import {DrawBar,PropBar,strandPresets,presetSpacing,toolKeys} from "./draw-bar";
 import {drawTools,toolDefaults,lightCount,seriesName,wallYaw} from "../lib/draw-tools";
 import {applyRows,copyRows,findRow,pasteRows,removeRows,selectionCentre,translateRow} from "../lib/selection.js";
+import {convertToRectangle,detectRectangle,nearestWindowMount} from "../lib/strand-rect.js";
+import {findOverlappingFixture,mergeFixturesVisually,syncVisualGroupGeometry,unmergeFixturesVisually,visualGroupMembers} from "../lib/visual-merge.js";
 
 const tabs=[["Layout","layout"],["Network","network"],["Patch","patch"],["Matrix","matrix"],["Show","music"]];
 const views=["Street","Street trees","Front","Driveway","Back stairs","Pool","Rear elevation","Overhead"];
@@ -31,7 +33,7 @@ const saveKind=s=>s==="Saved"?"ok":/Saving|Opening/.test(s)?"busy":s==="Saved on
 const Bulbs=()=><span className="bulbs" aria-hidden="true"><i/><i/><i/><i/><i/></span>;
 
 function Viewport({state,events,engine}){const host=useRef(null),handlers=useRef(events),latest=useRef(state);handlers.current=events;latest.current=state;
- useEffect(()=>{let cancel=false,instance;import("./scene-engine").then(({createScene})=>{if(cancel)return;instance=createScene(host.current,Object.fromEntries(["pick","editPoint","editLine","selectPoint","selectMany","place","anchor","ready","fail","propPreview","propDrop","propTransform","shape","finish"].map(k=>[k,(...args)=>handlers.current[k](...args)])));engine.current=instance;instance.update(latest.current)}).catch(()=>handlers.current.fail("Could not start 3D view."));return()=>{cancel=true;instance?.dispose();engine.current=null}},[]);
+ useEffect(()=>{let cancel=false,instance;import("./scene-engine").then(({createScene})=>{if(cancel)return;instance=createScene(host.current,Object.fromEntries(["pick","editPoint","editLine","editRect","selectPoint","selectMany","place","anchor","ready","fail","propPreview","propDrop","propTransform","shape","finish"].map(k=>[k,(...args)=>handlers.current[k](...args)])));engine.current=instance;instance.update(latest.current)}).catch(()=>handlers.current.fail("Could not start 3D view."));return()=>{cancel=true;instance?.dispose();engine.current=null}},[]);
  useEffect(()=>{engine.current?.update(state)},[state,engine]);return <div className="sceneHost" ref={host}/>
 }
 
@@ -78,7 +80,38 @@ export default function Studio(){
  function describeRows(rows){const n=g=>rows.filter(r=>r.group===g).length;return [[n("fixtures"),"light"],[n("plants"),"plant"],[n("devices"),"box"],[n("cables"),"cable"]].filter(([k])=>k).map(([k,w])=>w==="box"?k+(k===1?" box":" boxes"):plural(k,w)).join(" · ")}
  const removed=v=>toast("Removed "+v.name,{action:{label:"Undo",run:()=>store.undo()}});
  const close=()=>dlg(null);
- function upsert(group,row){if(group==="cables"&&row.inferred){const {inferred,...custom}=row;row=custom}const old=group==="fixtures"&&design.fixtures.find(f=>f.id===row.id);store.change(old&&(old.port!==row.port||old.device!==row.device)?applyPatch(design,row):updateProp(design,group,row))}
+ function upsert(group,row){
+  if(group==="cables"&&row.inferred){const {inferred,...custom}=row;row=custom}
+  const old=group==="fixtures"&&design.fixtures.find(f=>f.id===row.id);
+  let next=old&&(old.port!==row.port||old.device!==row.device)?applyPatch(design,row):updateProp(design,group,row);
+  if(group==="fixtures"&&row.visualGroup&&(!old||old.points!==row.points||old.size!==row.size||old.yaw!==row.yaw||old.rotation!==row.rotation)){
+   next=syncVisualGroupGeometry(next,row);
+  }
+  store.change(next);
+  return next;
+ }
+ function mergeVisually(ids,targetId){
+  let merged=null;
+  store.change(current=>{
+   const res=mergeFixturesVisually(current,ids,targetId);
+   if(!res)return current;
+   merged=res;
+   return res.design;
+  });
+  if(merged){
+   toast(`Merged ${merged.count} sets visually · channels stay independent`,{kind:"success",id:"visual-merge",action:{label:"Undo",run:()=>{store.undo();settle()}}});
+  }
+ }
+ function unmergeVisually(ids){
+  store.change(current=>unmergeFixturesVisually(current,ids));
+  toast("Separated visual merge",{id:"visual-merge",action:{label:"Undo",run:()=>{store.undo();settle()}}});
+ }
+ function offerMerge(nextDesign,fixtureId){
+  if(!nextDesign||!fixtureId)return;
+  const other=findOverlappingFixture(nextDesign,fixtureId);
+  if(!other)return;
+  toast(`Overlaps ${other.name} — combine visually?`,{id:"overlap-merge",action:{label:"Merge visually",run:()=>mergeVisually([fixtureId,other.id],other.id)}});
+ }
  const activeProp=sceneProp(design,sel);
  function toggleLock(){if(activeProp)upsert(activeProp.group,{...activeProp.row,locked:!activeProp.row.locked})}
  function propTransform(prop,operation,amount){
@@ -91,18 +124,45 @@ export default function Studio(){
  }
  function propDrop(prop,rows){
   // Skip any item that changed underneath the drag; the rest still land.
-  store.change(current=>{const live=rows.filter(r=>current[r.group]?.includes(r.from));return live.length?applyRows(current,live):current});
+  let nextDesign=null;
+  store.change(current=>{
+   const live=rows.filter(r=>current[r.group]?.includes(r.from));
+   if(!live.length)return current;
+   nextDesign=applyRows(current,live);
+   return nextDesign;
+  });
+  if(nextDesign&&rows.length===1&&rows[0].group==="fixtures")offerMerge(nextDesign,rows[0].row.id);
  }
  // Reshape a wire or strand from a grab dot dragged in the scene.
- // Cables always accept edits even mid-wrap around corners; obstructed spans glow red so you can pull them clear.
+ // Both cables and light strands always accept edits so nothing blocks mid-drag.
  function editLine({id:key,group:kind,action,index,point,normal}){
   const cord=kind==="cables"&&allCables().find(x=>x.id===key);
   const target=kind==="cables"?cord&&routes?.editableCable(cord,design):design.fixtures.find(x=>x.id===key);
   if(!target)return;
   const row=editRoutePoint(target,action,index,point,normal,0);
   if(!row){if(action==="remove")setError("Keep at least two points.");return}
-  if(kind==="cables"){upsert(kind,row);return}
-  if(checkedPath(kind,row))upsert(kind,row);
+  const next=upsert(kind,row);
+  if(kind==="fixtures")offerMerge(next,row.id);
+ }
+ function editRect({id:key,points,normals}){
+  const target=design.fixtures.find(x=>x.id===key);
+  if(!target||target.locked)return;
+  const next=upsert("fixtures",{...target,points,normals,mount:""});
+  offerMerge(next,target.id);
+ }
+ function makeRectangle(fx){
+  if(!fx||fx.locked)return;
+  const rect=convertToRectangle(fx.points,fx.normals,fx.normal);
+  if(!rect)return;
+  const next=upsert("fixtures",{...fx,points:rect.points,normals:rect.normals,mount:""});
+  toast("Converted to rectangle · drag any side to adjust",{kind:"success",id:"rect",action:{label:"Undo",run:()=>{store.undo();settle()}}});
+  offerMerge(next,fx.id);
+ }
+ function fitToWindow(fx,win){
+  if(!fx||!win||fx.locked)return;
+  const next=upsert("fixtures",{...fx,points:win.points,normals:win.normals,mount:win.id});
+  toast("Fitted to "+win.name,{kind:"success",id:"fit-win",action:{label:"Undo",run:()=>{store.undo();settle()}}});
+  offerMerge(next,fx.id);
  }
  function tidyCable(cord){
   const editable=routes?.editableCable(cord,design)??cord;
@@ -217,9 +277,10 @@ export default function Studio(){
  if(mode==="prop"&&pending){
   // Flat props turn to face out of the wall they land on unless the turn was set by hand.
   const yaw=pending.shape==="flood"?pending.yaw:turn??wallYaw(normal)??pending.yaw??0,row={...pending,mount:"",normal,points:[v],yaw};
-  upsert("fixtures",row);pick(row.id);
+  const next=upsert("fixtures",row);pick(row.id);
+  offerMerge(next,row.id);
   if(repeat||meta.shift)setPending({...pending,id:id(),name:seriesName(pending.name,design.fixtures.map(f=>f.name).concat(row.name))});else reset();return}
- if(mode==="box"){const {newNetwork,...row}=pending;if(newNetwork&&!design.networks.some(n=>n.id===newNetwork.id))store.change({...design,networks:[...design.networks,newNetwork],devices:[...design.devices,{...row,point:v,normal}]});else upsert("devices",{...row,point:v,normal})}else if(pending){upsert("fixtures",{...pending,mount:"",normal,points:[v]});pick(pending.id)}reset()}
+ if(mode==="box"){const {newNetwork,...row}=pending;if(newNetwork&&!design.networks.some(n=>n.id===newNetwork.id))store.change({...design,networks:[...design.networks,newNetwork],devices:[...design.devices,{...row,point:v,normal}]});else upsert("devices",{...row,point:v,normal})}else if(pending){const next=upsert("fixtures",{...pending,mount:"",normal,points:[v]});pick(pending.id);offerMerge(next,pending.id)}reset()}
  function begin(row,method){if(sceneProp(design,row.id)?.row.locked){setError("Unlock this prop to move it.");return}close();setTab("Layout");setMobile(false);setSeries(false);setRepeat(false);setTurn(null);setPending(row);setDraft([]);setLift(0);draftNormals.current=[];setMode(method);setPlay(false);pick(row.id)}
  // Save a drawn strand. In a series the tool stays live with a fresh strand ready for the next one.
  function addStrand(points,normals,mount){
@@ -230,11 +291,10 @@ export default function Studio(){
   if(pts.length<2)return;
   if(pts.length>160){setError("A strand can have up to 160 points. Remove a point before closing the loop.");return}
   const row={...pending,mount:mount||"",points:pts,normal:undefined,normals:mount?undefined:normals?.filter((_,i)=>keep[i]),plant:undefined,endPlant:undefined,dressing:undefined};
-  const path=checkedPath("fixtures",row);
-  if(!path)return;
-  if(series&&spacing)row.count=lightCount(measuredLength(path),spacing);
-  upsert("fixtures",row);pick(row.id);setDraft([]);draftNormals.current=[];
-  if(!series){reset();return}
+  const path=routes?routes.fixture(row):row.points;
+  if(series&&spacing)row.count=lightCount(measuredLength(path)??routeLength(row.points),spacing);
+  const next=upsert("fixtures",row);pick(row.id);setDraft([]);draftNormals.current=[];
+  if(!series){reset();offerMerge(next,row.id);return}
   toast("Added "+row.name+" · "+row.count+" lights",{kind:"success",id:"strand",action:{label:"Undo",run:()=>store.undo()}});
   setPending({...pending,id:id(),name:seriesName(preset,[...design.fixtures.map(f=>f.name),row.name])});
  }
@@ -251,18 +311,12 @@ export default function Studio(){
  }
  function strandFor(name){const p=strandPresets.find(v=>v[0]===name)||strandPresets[0];return {name:seriesName(p[0],design.fixtures.map(f=>f.name)),type:p[2],count:p[3],color:p[4]}}
  function choosePreset(name){setPresetName(name);setSpacing(presetSpacing[name]??spacing);if(pending)setPending({...pending,...strandFor(name)})}
- function checkedPath(group,row){
-  if(!routes){setError("Wait for the property to load before editing a route.");return null}
-  const path=group==="cables"?routes.cable(row,design):routes.fixture(row);
-  if(path.obstructed){setError("Route blocked. Add a waypoint on the outside corner.");return null}
-  return path;
- }
  function editPoint(action,index,point,normal){
   const cable=mode==="cableEdit",target=cable&&c?routes?.editableCable(c,design):f;
   if(!target)return;
   const row=editRoutePoint(target,action,index,point,normal,lift);
   const group=cable?"cables":"fixtures";
-  if(row&&checkedPath(group,row))upsert(group,row);
+  if(row){const next=upsert(group,row);if(group==="fixtures")offerMerge(next,row.id)}
  }
  function saveCable(row,redraw){
   if(redraw){begin(row,"cable");return}
@@ -271,16 +325,15 @@ export default function Studio(){
  }
  function saveFixture(row,method){
   if(method){begin(row,method);return}
-  if(row.shape==="run"&&row.points.length&&!checkedPath("fixtures",row))return;
   upsert("fixtures",row);pick(row.id);close();
  }
- const strandMeters=f?.shape==="run"?measuredLength(routes?.fixture(f)):null;
+ const strandMeters=f?.shape==="run"?(measuredLength(routes?.fixture(f))??routeLength(f.points)):null;
  function remove(group,v){dlg({kind:"confirm",title:"Remove "+v.name+"?",detail:group==="networks"?"Boxes on this network will also be removed. Their fixtures will be kept as unpatched.":group==="devices"?"Fixtures assigned to this box will be kept as unpatched.":group==="plants"?"Mounted lights will stay at their current positions.":"Remove this item from the design?",action:()=>{
  if(group==="cables"&&v.inferred){const fx=design.fixtures.find(f=>"f/"+f.id===v.to);if(fx)upsert("fixtures",{...fx,autoCord:false});pick("");close();removed(v);return}
  let updated={...design,[group]:design[group].filter(x=>x.id!==v.id)};
  if(group==="devices"||group==="networks"){const removed=new Set(group==="networks"?design.devices.filter(d=>d.net===v.id).map(d=>d.id):[v.id]);
  updated.devices=updated.devices.filter(d=>!removed.has(d.id)).map(d=>removed.has(d.parent)?{...d,parent:""}:d);updated.networks=updated.networks.map(n=>removed.has(n.bridge)?{...n,bridge:""}:n);updated.fixtures=updated.fixtures.map(f=>removed.has(f.device)?{...f,device:""}:f)}
- if(group==="plants")updated.fixtures=updated.fixtures.map(f=>f.plant===v.id||f.endPlant===v.id?{...f,plant:undefined,endPlant:undefined,dressing:undefined}:f);if(group==="cables")updated.fixtures=updated.fixtures.map(f=>[v.from,v.to].includes("f/"+f.id)&&[v.from,v.to].includes("d/"+f.device)?{...f,autoCord:false}:f);updated.cables=detachCables(design,updated);
+ if(group==="plants")updated.fixtures=updated.fixtures.map(f=>f.plant===v.id||f.endPlant===v.id?{...f,plant:undefined,endPlant:undefined,dressing:undefined}:f);if(group==="cables")updated.fixtures=updated.fixtures.map(f=>[v.from,v.to].includes("f/"+f.id)&&[v.from,v.to].includes("d/"+f.device)?{...f,autoCord:false}:f);if(group==="fixtures"&&v.visualGroup){const left=updated.fixtures.filter(f=>f.visualGroup===v.visualGroup);if(left.length<=1)updated.fixtures=updated.fixtures.map(f=>f.visualGroup===v.visualGroup?{...f,visualGroup:undefined}:f)}updated.cables=detachCables(design,updated);
  store.change(updated);pick("");close();removed(v)}})}
  function chooseProject(){setProjectName(design.name);dlg({kind:"project"})}
  function importFile(e){const item=e.target.files[0];e.target.value="";if(!item)return;if(item.size>900000){setError("Project exceeds 900 KB.");return}item.text().then(t=>{const data=showSchema.parse(JSON.parse(t));store.create({...data,name:data.name.slice(0,145)+" (imported)"});close();toast("Imported "+data.name,{kind:"success"})}).catch(()=>setError("Could not import this file. Choose a Lampey Lights project JSON."))}
@@ -443,7 +496,7 @@ export default function Studio(){
   <main className="editor"><h1 className="srOnly">Property layout</h1>
   <section ref={viewport} data-mode={mode} className={"viewport "+(night?"night":"day")+(play?" playing":"")}>
    <div className="sky" aria-hidden="true"><i className="skyNight"/><i className="skyDay"/><i className="stars"/></div>
-   <Viewport state={sceneState} engine={engine} events={{propTransform,propDrop,propPreview:target=>setDragPreview(target?{...target,base:design}:null),pick(v,o){if(o?.toggle)togglePick(v);else pick(v)},selectPoint:setActivePt,selectMany,editLine,anchor,ready:geometry=>{setRoutes(geometry);setReady(true)},fail:setError,place,finish,shape:({points,normals,mount})=>addStrand(points,normals,mount),editPoint}}/>
+   <Viewport state={sceneState} engine={engine} events={{propTransform,propDrop,propPreview:target=>setDragPreview(target?{...target,base:design}:null),pick(v,o){if(o?.toggle)togglePick(v);else pick(v)},selectPoint:setActivePt,selectMany,editLine,editRect,anchor,ready:geometry=>{setRoutes(geometry);setReady(true)},fail:setError,place,finish,shape:({points,normals,mount})=>addStrand(points,normals,mount),editPoint}}/>
    <div className="viewBar">
     <div className="barGroup">
      <Tool n="sidebar" label="Show scene panel" tip="Scene panel · [" pos="down-start" className="glassBtn panelBtn" action={openPanel}/>
@@ -459,8 +512,8 @@ export default function Studio(){
    {!ready&&<div className="loading" role="status"><Bulbs/>Loading property</div>}
    {mode==="select"&&d&&!many&&<Controller key={d.id} {...controllerProps}/>}
    <div className="stageBottom">
-    {many&&mode==="select"&&(()=>{const rows=rowsFor(selection),locks=rows.filter(r=>r.group!=="cables"),locked=locks.length>0&&locks.every(r=>r.row.locked),shown=rows.some(r=>r.row.visible!==false);return <div className="selection" key="many"><span className="selIcon"><I n="layers"/></span><div className="selText"><strong>{rows.length} selected</strong><small>{describeRows(rows)}</small></div><span className="divider"/>{locks.length>0&&<Tool n={locked?"lock":"unlock"} label={locked?"Unlock all":"Lock all"} action={()=>lockMany(!locked)}/>}<Tool n="target" label="Frame in view" tip="Frame · F" action={()=>frame()}/><Tool n="copy" label="Duplicate" tip="Duplicate · Ctrl D" action={duplicateMany}/><Tool n={shown?"eye":"eyeOff"} label={shown?"Hide":"Show"} tip={(shown?"Hide":"Show")+" · H"} action={toggleSelection}/><Tool n="trash" label="Remove" tip="Remove · Del" className="dangerTool" action={removeMany}/><Tool n="x" label="Deselect" tip="Deselect · Esc" action={()=>pick("")}/></div>})()}
-    {!many&&f&&mode==="select"&&(()=>{const splitMatch=/^(.+?)\s*·\s*S\d+$/.exec(f.name);const siblings=splitMatch?design.fixtures.filter(x=>x.visible&&x.points.length&&x.name.startsWith(splitMatch[1]+" · S")):[];return <div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}</small></div>{siblings.length>1&&<button onClick={()=>choose(siblings.map(x=>x.id))}><I n="layers" size={15}/>Select all {siblings.length}</button>}<button onClick={()=>edit(f)}><I n="edit" size={15}/>Edit</button>{f.shape==="flood"&&f.points.length>0&&<button onClick={()=>begin(f,"aim")}><I n="target" size={15}/>Aim</button>}{f.plant&&<button onClick={()=>plantLights(null,f)}>Mounting</button>}{f.points.length>0&&!f.plant?<button disabled={f.locked} onClick={()=>setMode("edit")}><I n="move" size={15}/>Move points</button>:!f.points.length&&<button className="primary" onClick={()=>begin(f,f.shape==="run"?"draw":"prop")}><I n="pin" size={15}/>Place</button>}{tail(f,"fixtures",!f.plant)}</div>})()}
+    {many&&mode==="select"&&(()=>{const rows=rowsFor(selection),locks=rows.filter(r=>r.group!=="cables"),locked=locks.length>0&&locks.every(r=>r.row.locked),shown=rows.some(r=>r.row.visible!==false),fxRows=rows.filter(r=>r.group==="fixtures"&&r.row.points.length&&!r.row.plant),sameShape=fxRows.length>=2&&fxRows.every(r=>r.row.shape===fxRows[0].row.shape),anyMerged=fxRows.some(r=>r.row.visualGroup),allOneGroup=sameShape&&fxRows[0].row.visualGroup&&fxRows.every(r=>r.row.visualGroup===fxRows[0].row.visualGroup);return <div className="selection" key="many"><span className="selIcon"><I n="layers"/></span><div className="selText"><strong>{rows.length} selected</strong><small>{describeRows(rows)}</small></div>{sameShape&&!allOneGroup&&<button data-tip="Combine into one visual string · channels stay distinct" onClick={()=>mergeVisually(fxRows.map(r=>r.row.id),fxRows[0].row.id)}><I n="layers" size={15}/>Merge visually</button>}{anyMerged&&<button onClick={()=>unmergeVisually(fxRows.map(r=>r.row.id))}>Unmerge</button>}<span className="divider"/>{locks.length>0&&<Tool n={locked?"lock":"unlock"} label={locked?"Unlock all":"Lock all"} action={()=>lockMany(!locked)}/>}<Tool n="target" label="Frame in view" tip="Frame · F" action={()=>frame()}/><Tool n="copy" label="Duplicate" tip="Duplicate · Ctrl D" action={duplicateMany}/><Tool n={shown?"eye":"eyeOff"} label={shown?"Hide":"Show"} tip={(shown?"Hide":"Show")+" · H"} action={toggleSelection}/><Tool n="trash" label="Remove" tip="Remove · Del" className="dangerTool" action={removeMany}/><Tool n="x" label="Deselect" tip="Deselect · Esc" action={()=>pick("")}/></div>})()}
+    {!many&&f&&mode==="select"&&(()=>{const splitMatch=/^(.+?)\s*·\s*S\d+$/.exec(f.name);const siblings=splitMatch?design.fixtures.filter(x=>x.visible&&x.points.length&&x.name.startsWith(splitMatch[1]+" · S")):[];const isRect=f.shape==="run"&&!f.plant&&f.points.length>=2&&!!detectRectangle(f.points,f.normals);const nearWin=f.shape==="run"&&!f.plant&&f.points.length>=2&&!f.mount?nearestWindowMount(f.points):null;const merged=visualGroupMembers(design,f);const overlap=!f.plant&&f.points.length?findOverlappingFixture(design,f.id):null;return <div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}{merged.length>1?` · Merged (${merged.length})`:""}</small></div>{merged.length>1&&<div className="mergePills" role="group" aria-label="Merged channels">{merged.map(m=><button key={m.id} type="button" className={m.id===f.id?"on":""} data-tip={m.name} onClick={()=>pick(m.id)}><i className="lamp" style={{"--c":m.color}}/></button>)}<button type="button" data-tip="Separate merged strands" onClick={()=>unmergeVisually([f.id])}>Unmerge</button></div>}{overlap&&<button className="primary" data-tip={"Combine visually with "+overlap.name} onClick={()=>mergeVisually([f.id,overlap.id],overlap.id)}><I n="layers" size={15}/>Merge visually</button>}{siblings.length>1&&<button onClick={()=>choose(siblings.map(x=>x.id))}><I n="layers" size={15}/>Select all {siblings.length}</button>}{f.shape==="run"&&!f.plant&&f.points.length>=2&&!isRect&&<button disabled={f.locked} data-tip="Convert to 4-sided rectangle · drag any side" onClick={()=>makeRectangle(f)}><I n="rect" size={15}/>Make rectangle</button>}{nearWin&&<button disabled={f.locked} data-tip={"Snap to "+nearWin.name} onClick={()=>fitToWindow(f,nearWin)}><I n="magnet" size={15}/>Fit window</button>}<button onClick={()=>edit(f)}><I n="edit" size={15}/>Edit</button>{f.shape==="flood"&&f.points.length>0&&<button onClick={()=>begin(f,"aim")}><I n="target" size={15}/>Aim</button>}{f.plant&&<button onClick={()=>plantLights(null,f)}>Mounting</button>}{f.points.length>0&&!f.plant?<button disabled={f.locked} onClick={()=>setMode("edit")}><I n="move" size={15}/>Move points</button>:!f.points.length&&<button className="primary" onClick={()=>begin(f,f.shape==="run"?"draw":"prop")}><I n="pin" size={15}/>Place</button>}{tail(f,"fixtures",!f.plant)}</div>})()}
     {!many&&mode==="select"&&p&&<div className="selection" key={p.id}><span className="selIcon"><I n="tree"/></span><div className="selText"><strong>{p.name}</strong><small>{species[p.kind]} · {feet(p.height)}</small></div><button onClick={()=>plantLights(p)}><I n="strand" size={15}/>Mount lights</button><button onClick={()=>dlg({kind:"plant",v:p})}><I n="edit" size={15}/>Edit</button><button disabled={p.locked} onClick={()=>begin(p,"plant")}><I n="move" size={15}/>Move</button>{tail(p,"plants",true)}</div>}
     {!many&&mode==="select"&&c&&(()=>{const cPath=routes?.cable(c,design),blocked=!!cPath?.obstructed,editable=routes?.editableCable(c,design)??c,ptSelected=activePt?.id===c.id,styles=["corners","smooth","hanging"],nextStyle=styles[(styles.indexOf(c.style)+1)%styles.length],styleLabel={corners:"Straight",smooth:"Smooth",hanging:"Hanging"}[c.style]||"Straight";return <div className="selection" key={c.id}><i className="wire big" style={{"--c":blocked?"#ff5a67":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{blocked?"Clips model · pull red span around corner":(c.inferred?"Estimated · ":"")+cordLabel(c,cPath)+" · "+cableKinds[c.kind].name}</small></div><button onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><button data-tip="Switch route shape" onClick={()=>upsert("cables",{...editable,style:nextStyle})}>{styleLabel}</button><button onClick={()=>begin(editable,"cable")}><I n="cable" size={15}/>Redraw</button>{editable.points.length>2&&<button onClick={()=>tidyCable(c)}>Tidy</button>}{ptSelected&&<button className="danger" onClick={()=>engine.current?.removeSelectedWaypoint()}>Remove pt</button>}{tail(c,c.inferred?null:"cables",false)}</div>})()}
     {lor.activeSeq&&mode==="select"&&<div className="showFloat">
@@ -488,7 +541,7 @@ export default function Studio(){
      <button data-tip="Esc" onClick={reset}>{mode==="edit"?"Done":"Cancel"}</button>
     </>}</div>}
    </div>
-   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag a box to multi-select · Shift adds":many?"Drag arrows or Ctrl-drag to move · Arrows nudge":f&&f.shape==="run"&&!f.plant&&!f.locked?"Drag arrows or Ctrl-drag to move strand · Move points to reshape":activeProp&&!activeProp.row.locked?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag or Box select to multi-select · Click any wire to shape"}</span><span className="hintCtrl">Ctrl-drag any prop or strand to move · Drag wire dots to reshape</span></div>
+   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag a box to multi-select · Shift adds":many?"Drag arrows or Ctrl-drag to move · Arrows nudge":f&&f.shape==="run"&&!f.plant&&!f.locked?(detectRectangle(f.points,f.normals)?"Drag any side bar to resize (Alt free) · Arrows or Ctrl-drag to move":"Drag arrows or Ctrl-drag to move · Make rectangle to drag sides"):activeProp&&!activeProp.row.locked?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag or Box select to multi-select · Click any wire to shape"}</span><span className="hintCtrl">Ctrl-drag any prop or strand to move · Drag wire dots to reshape</span></div>
   </section></main></div>
  {tab==="Layout"?null:tab==="Show"?<ShowStudio lor={lor} design={design} groundAt={(x,z)=>{const hit=engine.current?.groundAt?.([x,0.2,z])||engine.current?.groundAt?.([x,-1.4,z]);return hit?hit[1]:undefined}} onImportDesign={next=>store.change(next)} onWatch3D={()=>setTab("Layout")} onOpenMatrix={()=>setTab("Matrix")} toast={toast}/>:tab==="Matrix"?<ChannelMatrix key={store.id} design={design} issues={issues} lor={lor} change={store.change} editBox={box} editFixture={edit} addBox={()=>design.networks.length?box():net()} notify={(message,error,undoable)=>toast(message,{kind:error?"error":"success",id:"matrix-patch",action:undoable?{label:"Undo",run:()=>{store.undo();settle()}}:null})}/>:tab==="Network"?<Network design={design} issues={issues} editNet={net} editBox={box} open={openRecord} locate={d=>{begin(d,"box")}}/>:<Patch routes={routes} design={design} issues={issues} edit={edit} open={openRecord} setState={(fx,state)=>upsert("fixtures",{...fx,state})} historyAdd={historyAdd}/>}
  <input type="file" hidden ref={file} accept=".json,application/json" onChange={importFile}/>

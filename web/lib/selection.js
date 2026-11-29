@@ -2,6 +2,7 @@ import {mountedFixture} from "./garden.js";
 import {detachCables} from "./stage.js";
 import {seriesName,wallYaw} from "./draw-tools.js";
 import {updateProp} from "./prop-transform.js";
+import {syncVisualGroupGeometry} from "./visual-merge.js";
 
 // Multi-item editing: copy, paste, move, and remove scene items as a group.
 // Groups that can be selected in the scene. Cables follow their endpoints.
@@ -34,8 +35,21 @@ export function translateRow(group,row,delta,ground){
  return {...row,points:row.points.map(p=>add(p,delta)),mount:""};
 }
 
-// Apply a list of {group,row} replacements, keeping plant-mounted strands attached.
-export function applyRows(design,rows){return rows.reduce((d,{group,row})=>updateProp(d,group,row),design)}
+// Apply a list of {group,row} replacements, keeping plant-mounted strands and visually merged siblings synced.
+export function applyRows(design,rows){
+ const touchedIds=new Set(rows.filter(r=>r.group==="fixtures").map(r=>r.row.id));
+ let next=rows.reduce((d,{group,row})=>updateProp(d,group,row),design);
+ for(const {group,row} of rows){
+  if(group!=="fixtures"||!row.visualGroup)continue;
+  const old=design.fixtures.find(f=>f.id===row.id);
+  const moved=!old||old.points!==row.points||old.size!==row.size||old.yaw!==row.yaw||old.rotation!==row.rotation;
+  if(!moved)continue;
+  const synced=syncVisualGroupGeometry(next,row);
+  // Keep any explicitly passed sibling rows intact; sync the rest.
+  next={...synced,fixtures:synced.fixtures.map(f=>touchedIds.has(f.id)&&f.id!==row.id?next.fixtures.find(x=>x.id===f.id)||f:f)};
+ }
+ return next;
+}
 
 export function moveRows(design,ids,delta,ground){
  const rows=ids.map(id=>findRow(design,id)).filter(Boolean).map(({group,row})=>({group,row:translateRow(group,row,delta,ground)})).filter(({row})=>row!==findRow(design,row.id)?.row);
@@ -92,7 +106,7 @@ export function pasteRows(design,clip,{to,normal,offset,ground,makeId=()=>crypto
    if(group==="devices")next={...next,point:to,normal};
    else next={...next,points:[to],normal,mount:"",normals:undefined,yaw:row.shape==="flood"?row.yaw:wallYaw(normal)??row.yaw};
   }else if(!(group==="fixtures"&&row.plant))next=translateRow(group,next,delta,ground);
-  if(group==="fixtures"){next={...next,device:"",autoCord:undefined};if(row.plant)next={...next,plant:ids.get(row.plant),endPlant:ids.get(row.endPlant)||ids.get(row.plant)}}
+  if(group==="fixtures"){next={...next,device:"",autoCord:undefined,visualGroup:undefined};if(row.plant)next={...next,plant:ids.get(row.plant),endPlant:ids.get(row.endPlant)||ids.get(row.plant)}}
   if(group==="devices"){
    // A copied box gets its own address so it does not collide with the original.
    const net=design.networks.some(n=>n.id===row.net)?row.net:network,used=new Set([...design.devices,...units].filter(d=>d.net===net).map(d=>d.unit));

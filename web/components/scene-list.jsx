@@ -31,6 +31,7 @@ export function SceneList({design,routes,sel,search,setSearch,searchRef,issues,s
  useEffect(()=>{if(!sel)return;const row=list.current?.querySelector(".row.selected");if(!row)return;const group=row.closest("details");if(group&&!group.open)group.open=true;row.scrollIntoView({block:"nearest"})},[sel]);
  const row=(v,group,lead)=>{const isShown=v.visible!==false;return <div key={v.id} className={"row"+(v.id===sel?" selected":"")+(!isShown?" off":"")} onMouseEnter={()=>hover(v.id)} onMouseLeave={()=>hover("")}>
   <button type="button" className="rowMain" onClick={()=>select(v.id,group)} onDoubleClick={()=>frame(v.id)}>{lead}<span>{v.name}</span>
+   {group==="fixtures"&&v.visualGroup&&<b className="rowMerged" data-tip="Visually merged · independent channel" data-tip-pos="down-end"><I n="layers" size={12}/></b>}
    {group==="fixtures"&&!v.points.length&&<em>Unplaced</em>}
    {flagged.has(v.id)&&<b className="rowFlag" data-tip={flagged.get(v.id)} data-tip-pos="down-end"><I n="alert" size={14}/></b>}</button>
   <button type="button" className="plain rowEye" aria-label={(isShown?"Hide ":"Show ")+v.name} data-tip={isShown?"Hide":"Unhide"} data-tip-pos="down-end" onClick={()=>setVisible(group,[v],!isShown)}><I n={isShown?"eye":"eyeOff"} size={15}/></button>

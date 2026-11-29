@@ -17,18 +17,26 @@ import {LIGHT_LAYER} from "./flood-projector.js";
 import {plantMesh} from "./plant-mesh.js";
 import {routeLength,beamDirection,floodScale,lampOrigin,cablePoints,routedPoints,connected,measuredLength,cableGroup,endpoints} from "../lib/stage";
 import {shapePath,measure,along,nearestOnPath,simplify,describe,lightCount,wallYaw,dragTools,toolDefaults} from "../lib/draw-tools.js";
+import {detectRectangle,resizeRectangleSide,collectSnapEdges} from "../lib/strand-rect.js";
 
 const vec=p=>new T.Vector3(...p);
 const views={"Street trees":[[-6.7,3.4,23],[-6.6,2.4,8.5]],Street:[[12.4,6.8,22.1],[0,2,-2.4]],Front:[[0,3.6,24],[0,2.5,-1]],Driveway:[[23,5.1,5.5],[2,1,-4]],"Back stairs":[[7.25,1.48,-8.68],[.94,.98,-9.42]],Pool:[[13.5,10,-29.5],[0,1,-10]],"Rear elevation":[[.7,2.3,-33],[.4,2.05,-9.8]],Overhead:[[0,35,-3],[0,0,-3]]};
 export const viewNames=Object.keys(views);
 const onBuilding=f=>f?.shape==="run"&&!f.plant;
 const mountPoint=(f,p)=>onBuilding(f)?clearWindowTrim(p):p;
-function samples(f,path){
+function samples(f,path,slotIndex=0,slotCount=1){
  const pts=path.map(vec);if(pts.length<=1)return pts;
  if(f.shape==="flood")return [vec(lampOrigin(f)).addScaledVector(vec(beamDirection(f)),.09*floodScale(f))];
  const dist=[0];for(let i=1;i<pts.length;i++)dist.push(dist[i-1]+pts[i].distanceTo(pts[i-1]));
+ const total=dist.at(-1);
  const count=f.shape==="flood"?1:Math.min(f.count,1024);let s=1;
- return Array.from({length:count},(_,i)=>{const t=dist.at(-1)*i/Math.max(1,count-1);while(s<pts.length-1&&dist[s]<t)s++;const p=pts[s-1].clone().lerp(pts[s],(t-dist[s-1])/(dist[s]-dist[s-1]||1));return onBuilding(f)?vec(clearWindowTrim(p.toArray())):p})
+ return Array.from({length:count},(_,i)=>{
+  const frac=slotCount>1?Math.min(1,(i+slotIndex/slotCount)/Math.max(1,count)):i/Math.max(1,count-1);
+  const t=total*frac;
+  while(s<pts.length-1&&dist[s]<t)s++;
+  const p=pts[s-1].clone().lerp(pts[s],(t-dist[s-1])/(dist[s]-dist[s-1]||1));
+  return onBuilding(f)?vec(clearWindowTrim(p.toArray())):p;
+ });
 }
 function frameColor(f,i,time,playing){
  const alternate=f.shape==="flood"?(playing&&Math.floor(time)%2):i%2;
@@ -54,12 +62,8 @@ export function createScene(host,events){
  const ray=new T.Raycaster();
  const blockedRoutes=new Set();
  let fitted=null, routes=createRouteGeometry(null), previewPath=[];
- function visibleRoute(row,path){
-  if(!path.obstructed)return path;
-  if(!row.inferred)blockedRoutes.add(row.name);
-  return [];
- }
- const fixturePath=f=>visibleRoute(f,routes.fixture(f));
+ // Light strands stay visible even when a span crosses trim or sills so adjustments never vanish or fail.
+ const fixturePath=f=>{const path=routes.fixture(f);return !path.obstructed?path:(path.length>=2?path:wirePoints(f))};
  // Obstructed cables stay visible with red highlight spans so you can pull them clear.
  const cordPath=(c,design)=>{const path=routes.cable(c,design);if(path.obstructed&&!c.inferred)blockedRoutes.add(c.name);return path};
  const stage=stageRenderer(scene,cordPath);
@@ -154,7 +158,18 @@ export function createScene(host,events){
   buildSnaps();
   if(state.design)stage.sync(state.design,pickMeshes,!!ctx);
   if(bulbs){scene.remove(bulbs);bulbs.geometry.dispose();mat.dispose()}
-  runs=(state.design?.fixtures||[]).filter(f=>f.visible&&f.points.length).map(f=>({f,pts:samples(f,fixturePath(f)),off:state.design.devices.find(d=>d.id===f.device)?.offPorts?.includes(f.port)}));
+  const activeFixtures=(state.design?.fixtures||[]).filter(f=>f.visible&&f.points.length);
+  const vgCounts=new Map(), vgIndex=new Map();
+  for(const f of activeFixtures)if(f.visualGroup)vgCounts.set(f.visualGroup,(vgCounts.get(f.visualGroup)||0)+1);
+  runs=activeFixtures.map(f=>{
+   let slot=0, slots=1;
+   if(f.visualGroup&&(vgCounts.get(f.visualGroup)||0)>1){
+    slots=vgCounts.get(f.visualGroup);
+    slot=vgIndex.get(f.visualGroup)||0;
+    vgIndex.set(f.visualGroup,slot+1);
+   }
+   return {f,pts:samples(f,fixturePath(f),slot,slots),off:state.design.devices.find(d=>d.id===f.device)?.offPorts?.includes(f.port)};
+  });
   const total=runs.reduce((n,r)=>n+r.pts.length,0);coords=new Float32Array(total*3);colors=new Float32Array(total*3);
   let k=0;for(const r of runs)for(const p of r.pts){p.toArray(coords,k);k+=3}
   const geo=new T.BufferGeometry();geo.setAttribute("position",new T.BufferAttribute(coords,3));geo.setAttribute("color",new T.BufferAttribute(colors,3));
@@ -339,7 +354,7 @@ export function createScene(host,events){
   invalidate();
  }
  function hover(e){
-  if((state.mode==="select"||state.mode==="edit")&&!lineDrag&&!marquee&&!axisDrag)lineHover(e);
+  if((state.mode==="select"||state.mode==="edit")&&!lineDrag&&!marquee&&!axisDrag&&!sideDrag)lineHover(e);
   if(!placing()){if(cursor){cursor=null;cablePreview=null;invalidate()}return}
   const t=aim(e);cursor={...t,shift:e.shiftKey};
   if(dragDraw&&down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)dragDraw.moved=true;
@@ -402,23 +417,60 @@ export function createScene(host,events){
     ink.strokeStyle="#ffffff";ink.lineWidth=1.8;ink.beginPath();ink.moveTo(x-3.5,y);ink.lineTo(x+3.5,y);ink.moveTo(x,y-3.5);ink.lineTo(x,y+3.5);ink.stroke();
    }
   }
+  shownSides=[];
+  const rectInfo=activeRect();
+  if(rectInfo&&!lineDrag&&!marquee&&!axisDrag&&!ctrlHeld){
+   const {f:rf,rect}=rectInfo;
+   for(const side of rect.sides){
+    const sa=screen(vec(side.a)), sb=screen(vec(side.b)), sm=screen(vec(side.mid));
+    if(sm.z<-1||sm.z>1||sm.x<-20||sm.y<-20||sm.x>w+20||sm.y>h+20)continue;
+    const dx=sb.x-sa.x, dy=sb.y-sa.y, sl=Math.hypot(dx,dy);
+    if(sl<22)continue;
+    const ux=dx/sl, uy=dy/sl;
+    const activeSide=sideDrag?sideDrag.sideIndex===side.index:hoverSide===side.index;
+    if(activeSide){
+     path([side.a,side.b],"#000000aa",5.5);
+     path([side.a,side.b],"#ffe097",2.8);
+    }
+    const half=Math.min(13,sl*.26);
+    ink.save();
+    ink.translate(sm.x,sm.y);
+    ink.rotate(Math.atan2(uy,ux));
+    ink.beginPath();
+    ink.roundRect(-half,-4.2,half*2,8.4,4.2);
+    ink.fillStyle=activeSide?"#ffe097":"#0c1426ee";
+    ink.fill();
+    ink.strokeStyle=activeSide?"#0a101d":"#ffe097";
+    ink.lineWidth=1.8;
+    ink.stroke();
+    ink.restore();
+    shownSides.push({f:rf,rect,side,x:sm.x,y:sm.y,half});
+   }
+  }
+  if(sideDrag?.preview){
+   const pv=sideDrag.preview, s=screen(vec(sideDrag.curMid||sideDrag.rect.sides[sideDrag.sideIndex].mid));
+   const dim=`${feet(pv.width)} × ${feet(pv.height)}`;
+   note(s.x,s.y,pv.snappedTo?`${dim} · snapped to ${pv.snappedTo}`:dim);
+  }
   if(lineDrag?.moving){
    const pv=lineDrag.preview;
    if(pv){
-    const fit=pv.path,blocked=fit.obstructed,s=screen(vec(pv.t.point));
-    if(!gl||lineDrag.line.group!=="cables"){path(fit,"#000000aa",4.5);path(fit,blocked?"#ffffff99":"#79edbf",2,[5,4])}
-    for(const span of fit.blockedSegments||[])path(span,"#ff626e",3.5,[6,4]);
+    const isCable=lineDrag.line.group==="cables";
+    const fit=pv.path,blocked=isCable&&fit.obstructed,s=screen(vec(pv.t.point));
+    if(!gl||!isCable){path(fit,"#000000aa",4.5);path(fit,blocked?"#ffffff99":"#79edbf",2,[5,4])}
+    if(isCable)for(const span of fit.blockedSegments||[])path(span,"#ff626e",3.5,[6,4]);
     paintSnap(pv.t,s);
     disc(pv.t.point,blocked?"#ff626e":"#79edbf",5);
-    const length=measuredLength(fit),hint=snapLabels[pv.t.kind];
-    note(s.x,s.y,blocked?["Clips model",hint].filter(Boolean).join(" · "):[length===null?null:feet(length),hint].filter(Boolean).join(" · ")||"Move");
+    const length=measuredLength(fit)??routeLength(fit),hint=snapLabels[pv.t.kind];
+    note(s.x,s.y,blocked?["Clips model",hint].filter(Boolean).join(" · "):[length?feet(length):null,hint].filter(Boolean).join(" · ")||"Move");
    }
   }
   if(axisDrag){
    if(axisDrag.point&&axisDrag.preview){
-    const fit=axisDrag.preview.path,blocked=fit.obstructed;
-    if(!gl||axisDrag.point.line.group!=="cables"){path(fit,"#000000aa",4.5);path(fit,blocked?"#ffffff99":"#79edbf",2,[5,4])}
-    for(const span of fit.blockedSegments||[])path(span,"#ff626e",3.5,[6,4]);
+    const isCable=axisDrag.point.line.group==="cables";
+    const fit=axisDrag.preview.path,blocked=isCable&&fit.obstructed;
+    if(!gl||!isCable){path(fit,"#000000aa",4.5);path(fit,blocked?"#ffffff99":"#79edbf",2,[5,4])}
+    if(isCable)for(const span of fit.blockedSegments||[])path(span,"#ff626e",3.5,[6,4]);
    }
    const s=screen(pivot.position),d=pivot.position.clone().sub(axisDrag.start),sign=v=>(v<0?"−":"+")+Math.abs(v/.3048).toFixed(1)+" ft";
    const parts=[["X",d.x],["Height",d.y],["Z",d.z]].filter(([,v])=>Math.abs(v)>.003).map(([k,v])=>k+" "+sign(v));
@@ -550,7 +602,7 @@ export function createScene(host,events){
   if(sp){
    pivot.position.fromArray(sp.point);
    gizmo.showY=true;
-   const hidden=!!lineDrag||!!marquee;gizmo.enabled=!hidden;gizmo.getHelper().visible=!hidden;
+   const hidden=!!lineDrag||!!marquee||!!sideDrag;gizmo.enabled=!hidden;gizmo.getHelper().visible=!hidden;
    if(gizmo.object!==pivot)gizmo.attach(pivot);
    return;
   }
@@ -560,7 +612,7 @@ export function createScene(host,events){
   pivot.position.fromArray([0,1,2].map(k=>anchors.reduce((n,p)=>n+p[k],0)/anchors.length));
   // Plants stay on the ground, so they only slide.
   gizmo.showY=!items.every(o=>o.group==="plants");
-  const hidden=ctrlHeld||!!lineDrag||!!marquee;gizmo.enabled=!hidden;gizmo.getHelper().visible=!hidden;
+  const hidden=ctrlHeld||!!lineDrag||!!marquee||!!sideDrag;gizmo.enabled=!hidden;gizmo.getHelper().visible=!hidden;
   if(gizmo.object!==pivot)gizmo.attach(pivot);
  }
  function overGizmo(e){
@@ -611,8 +663,48 @@ export function createScene(host,events){
  // ---- Direct wire/strand handle editing, Ctrl quick-edit for all wires, and box selection.
  // Registered before prop gestures so a dot on a wire wins over the prop behind it.
  const viewportEl=host.parentElement;
- let ctrlHeld=false,ctrlTimer=0,lineDrag=null,marquee=null,hoverHandle=null,hoverSlide=null,shownHandles=[],lineFrame=0,handleKey=null,handleLines=[];
+ let ctrlHeld=false,ctrlTimer=0,lineDrag=null,marquee=null,sideDrag=null,hoverHandle=null,hoverSlide=null,hoverSide=null,shownHandles=[],shownSides=[],lineFrame=0,sideFrame=0,handleKey=null,handleLines=[];
  const consume=e=>{e.preventDefault();e.stopImmediatePropagation()};
+ function activeRect(){
+  if((state.mode!=="select"&&state.mode!=="edit")||state.multi?.length>1||!state.sel||!state.design)return null;
+  const f=state.design.fixtures.find(x=>x.id===state.sel);
+  if(!f||f.shape!=="run"||f.plant||f.locked||!f.visible)return null;
+  const rect=detectRectangle(f.points.map(p=>mountPoint(f,p)),f.normals);
+  return rect?{f,rect}:null;
+ }
+ function sideAt(e){
+  const {x,y}=local(e);let best=null;
+  for(const s of shownSides){
+   const d=Math.hypot(s.x-x,s.y-y);
+   if(d<Math.max(15,s.half+5)&&(!best||d<best.d))best={...s,d};
+  }
+  return best;
+ }
+ function updateSide(e){
+  if(!sideDrag)return;
+  const {x,y}=local(e);
+  cam.updateMatrixWorld();
+  ray.setFromCamera({x:2*x/w-1,y:1-2*y/h},cam);
+  const plane=new T.Plane().setFromNormalAndCoplanarPoint(vec(sideDrag.rect.normal),vec(sideDrag.rect.center));
+  const hitPt=new T.Vector3();
+  if(!ray.ray.intersectPlane(plane,hitPt))return;
+  const res=resizeRectangleSide(sideDrag.rect,sideDrag.sideIndex,hitPt.toArray(),{snapEdges:sideDrag.snapEdges,snapTol:e.altKey?0:0.14});
+  if(!res)return;
+  const s=sideDrag.rect.sides[sideDrag.sideIndex];
+  sideDrag.preview=res;
+  sideDrag.curMid=[(res.points[s.i0][0]+res.points[s.i1][0])/2,(res.points[s.i0][1]+res.points[s.i1][1])/2,(res.points[s.i0][2]+res.points[s.i1][2])/2];
+  const nextRow={...sideDrag.savedRow,points:res.points,normals:res.normals,mount:""};
+  events.propPreview({prop:{group:"fixtures",row:sideDrag.savedRow},rows:[{group:"fixtures",row:nextRow,from:sideDrag.savedRow}]});
+  invalidate();
+ }
+ function endSide(commit){
+  const d=sideDrag;sideDrag=null;cancelAnimationFrame(sideFrame);sideFrame=0;controls.enabled=true;
+  if(d&&surface.hasPointerCapture?.(d.pointer))surface.releasePointerCapture(d.pointer);
+  surface.style.cursor="";
+  events.propPreview(null);
+  if(commit&&d?.preview)events.editRect?.({id:d.savedRow.id,points:d.preview.points,normals:d.preview.normals});
+  syncGizmo();invalidate();
+ }
  function setCtrl(on){
   clearTimeout(ctrlTimer);if(on===ctrlHeld)return;ctrlHeld=on;
   if(on)viewportEl.dataset.ctrl="on";else{delete viewportEl.dataset.ctrl;hoverHandle=null;if(!lineDrag)surface.style.cursor="";if(selectedPoint&&!resolvedSelectedPoint())setSelectedPoint(null)}
@@ -742,7 +834,7 @@ export function createScene(host,events){
   lineDrag.preview=path?{t,row,path}:null;
   if(path&&line.group==="cables")stage.setPreviewCable(line.id,path,line.color,line.radius*2);
   else stage.clearPreviewCable();
-  viewportEl.dataset.propDrag=path&&!path.obstructed?"moving":"invalid";invalidate();
+  viewportEl.dataset.propDrag=path&&(line.group!=="cables"||!path.obstructed)?"moving":"invalid";invalidate();
  }
  function endLine(){
   const d=lineDrag;lineDrag=null;cancelAnimationFrame(lineFrame);lineFrame=0;controls.enabled=true;delete viewportEl.dataset.propDrag;
@@ -782,6 +874,18 @@ export function createScene(host,events){
   const directHit=!e.shiftKey?handleAt(e):null;
   const onDotCenter=directHit?.handle.kind==="point"&&directHit.d<9;
   if(!onDotCenter&&overGizmo(e)){gizmoArmed=true;controls.enabled=false;return}
+  // Grab one of the 4 side bars on a rectangular light strand to resize that whole side cleanly.
+  if(!e.shiftKey&&!held&&!e.altKey&&!onDotCenter){
+   const sh=sideAt(e);
+   if(sh){
+    consume(e);tween=null;controls.enabled=false;surface.setPointerCapture(e.pointerId);
+    surface.style.cursor=sh.side.vertical?"ns-resize":"ew-resize";
+    const savedRow=state.savedDesign?.fixtures?.find(x=>x.id===sh.f.id)||sh.f;
+    const skipIds=savedRow.visualGroup?(state.savedDesign?.fixtures||[]).filter(x=>x.visualGroup===savedRow.visualGroup).map(x=>x.id):[savedRow.id];
+    sideDrag={f:sh.f,savedRow,rect:sh.rect,sideIndex:sh.side.index,pointer:e.pointerId,snapEdges:collectSnapEdges(state.savedDesign,skipIds),preview:null,curMid:sh.side.mid};
+    syncGizmo();invalidate();return;
+   }
+  }
   // Grab a waypoint dot, midpoint dot, or sliding "+" bead directly (no Ctrl required on the selected cable or edited strand).
   if(!e.shiftKey){
    const slide=!directHit&&slideAt(e);
@@ -799,7 +903,11 @@ export function createScene(host,events){
   }
  }
  function editMove(e){
-  if(e.pointerType==="mouse"&&!lineDrag)setCtrl(e.ctrlKey||e.metaKey);
+  if(e.pointerType==="mouse"&&!lineDrag&&!sideDrag)setCtrl(e.ctrlKey||e.metaKey);
+  if(sideDrag&&e.pointerId===sideDrag.pointer){
+   consume(e);sideDrag.last=e;
+   if(!sideFrame)sideFrame=requestAnimationFrame(()=>{sideFrame=0;if(sideDrag?.last)updateSide(sideDrag.last)});return;
+  }
   if(lineDrag&&e.pointerId===lineDrag.pointer){
    consume(e);if(!lineDrag.moving&&Math.hypot(e.clientX-lineDrag.x,e.clientY-lineDrag.y)<3)return;
    lineDrag.moving=true;lineDrag.last=e;
@@ -811,6 +919,9 @@ export function createScene(host,events){
  }
  function editUp(e){
   if(gizmoArmed){gizmoArmed=false;if(!gizmo.dragging)controls.enabled=true}
+  if(sideDrag&&e.pointerId===sideDrag.pointer){
+   consume(e);updateSide(e);endSide(true);return;
+  }
   if(lineDrag&&e.pointerId===lineDrag.pointer){
    consume(e);const d=lineDrag;if(d.moving)updateLine(e);const p=d.preview;endLine();
    const keepFocus=d.line.id===state.sel;
@@ -838,15 +949,15 @@ export function createScene(host,events){
    const id=pickedId(resolveHit(e));if(id)events.pick(id,{toggle:m.add});else if(!m.add)events.pick("");
   }
  }
- function editCancel(e){if(lineDrag&&e.pointerId===lineDrag.pointer)endLine();if(marquee&&e.pointerId===marquee.pointer)endMarquee()}
+ function editCancel(e){if(sideDrag&&e.pointerId===sideDrag.pointer)endSide(false);if(lineDrag&&e.pointerId===lineDrag.pointer)endLine();if(marquee&&e.pointerId===marquee.pointer)endMarquee()}
  function editKey(e){
   if(e.key==="Shift")gizmo?.setTranslationSnap(e.type==="keydown"?.1524:null);
   if(e.type==="keyup"){if(e.key==="Control"||e.key==="Meta")setCtrl(false);return}
-  if((lineDrag||marquee)&&e.key==="Escape"){consume(e);endLine();endMarquee();return}
+  if((lineDrag||marquee||sideDrag)&&e.key==="Escape"){consume(e);endLine();endMarquee();if(sideDrag)endSide(false);return}
   if(axisDrag&&e.key==="Escape"){consume(e);axisDrag=null;stage.clearPreviewCable();events.propPreview(null);syncGizmo();invalidate();return}
   if(e.key==="Control"||e.key==="Meta"){if(!ctrlHeld&&!e.repeat){clearTimeout(ctrlTimer);ctrlTimer=setTimeout(()=>setCtrl(true),140)}return}
   // A shortcut such as Ctrl C should not flash the dots.
-  if(e.ctrlKey||e.metaKey){clearTimeout(ctrlTimer);if(!lineDrag)setCtrl(false)}
+  if(e.ctrlKey||e.metaKey){clearTimeout(ctrlTimer);if(!lineDrag&&!sideDrag)setCtrl(false)}
  }
  // Any scene item that can be dragged as a whole (single-anchor props/plants/boxes + unmounted light strands).
  function movableItem(design,id){
@@ -857,13 +968,15 @@ export function createScene(host,events){
   const point=rowAnchor("fixtures",f);
   return point?{group:"fixtures",row:f,point,isRun:true}:null;
  }
- // Hover feedback for active cable/strand handles, sliding "+" insert bead, box-select crosshair, and Ctrl prop/strand moves.
+ // Hover feedback for active cable/strand handles, rectangle side bars, sliding "+" insert bead, box-select crosshair, and Ctrl moves.
  function lineHover(e){
   const hit=handleAt(e),key=hit?hit.line.id+":"+hit.handle.kind+":"+hit.handle.index:null;
-  const slide=!hit?slideAt(e):null;
+  const sh=!hit&&!ctrlHeld?sideAt(e):null;
+  const sideIdx=sh?sh.side.index:null;
+  const slide=!hit&&!sh?slideAt(e):null;
   const slideChanged=(hoverSlide?.line.id!==slide?.line.id)||(hoverSlide?.index!==slide?.index)||(slide&&hoverSlide&&Math.hypot(slide.x-hoverSlide.x,slide.y-hoverSlide.y)>1.5)||(!!slide!==!!hoverSlide);
-  if(key!==hoverHandle||slideChanged){hoverHandle=key;hoverSlide=slide;invalidate()}
-  let cur=hit||slide?"grab":"";
+  if(key!==hoverHandle||sideIdx!==hoverSide||slideChanged){hoverHandle=key;hoverSide=sideIdx;hoverSlide=slide;invalidate()}
+  let cur=hit||slide?"grab":sh?(sh.side.vertical?"ns-resize":"ew-resize"):"";
   if(!cur&&state.mode==="select"&&state.boxSelect&&!ctrlHeld)cur="crosshair";
   if(!cur&&ctrlHeld&&model){const id=pickedId(resolveHit(e)),prop=movableItem(state.savedDesign,id);if(prop&&!prop.row.locked)cur="move"}
   surface.style.cursor=cur;
@@ -900,7 +1013,7 @@ export function createScene(host,events){
  surface.addEventListener("pointerdown",editDown,editOpts);surface.addEventListener("pointermove",editMove,editOpts);
  surface.addEventListener("pointerup",editUp,editOpts);surface.addEventListener("pointercancel",editCancel,editOpts);
  window.addEventListener("keydown",editKey,editOpts);window.addEventListener("keyup",editKey,editOpts);
- window.addEventListener("blur",()=>{setCtrl(false);endLine();endMarquee()},editOpts);
+ window.addEventListener("blur",()=>{setCtrl(false);endLine();endMarquee();if(sideDrag)endSide(false)},editOpts);
  const gestures=bindPropGestures(surface,host.parentElement,{
   selected:()=>state.mode==="select"?sceneProp(state.savedDesign,state.sel):null,
   grab(ev){
@@ -964,7 +1077,7 @@ export function createScene(host,events){
  const plantImages=new Map();
  const pointerMove=e=>{lastMove=e;if(!moveRaf)moveRaf=requestAnimationFrame(()=>{moveRaf=0;if(disposed||!lastMove)return;
   if(state.mode==="plant"){if(state.ghost&&!down&&lastMove.pointerType!=="touch")previewPlant(state.ghost,lastMove)}else hover(lastMove)})};
- const pointerLeave=()=>{lastMove=null;hoverHandle=null;hoverSlide=null;if(state.mode==="plant")clearPlantPreview();if(cursor&&!dragDraw){cursor=null;shapePreview=null;cablePreview=null;feature=null;if(state.mode==="cable")stage.clearPreviewCable()}invalidate()};
+ const pointerLeave=()=>{lastMove=null;hoverHandle=null;hoverSlide=null;hoverSide=null;if(state.mode==="plant")clearPlantPreview();if(cursor&&!dragDraw){cursor=null;shapePreview=null;cablePreview=null;feature=null;if(state.mode==="cable")stage.clearPreviewCable()}invalidate()};
  const cancel=()=>{down=null;dragDraw=null;stroke=null;controls.enabled=true;invalidate()};
  surface.addEventListener("pointerdown",pointerDown,true);surface.addEventListener("pointerup",pointerUp);surface.addEventListener("pointermove",pointerMove);surface.addEventListener("pointerleave",pointerLeave);surface.addEventListener("dblclick",doubleClick);surface.addEventListener("pointercancel",cancel);
  const visibility=()=>{if(!document.hidden)invalidate()};document.addEventListener("visibilitychange",visibility);window.addEventListener("focus",visibility);
@@ -973,9 +1086,9 @@ export function createScene(host,events){
  function camAxes(){const right=new T.Vector3().setFromMatrixColumn(cam.matrixWorld,0).setY(0).normalize(),forward=new T.Vector3().setFromMatrixColumn(cam.matrixWorld,2).negate().setY(0).normalize();return {right:right.toArray(),forward:forward.toArray()}}
  return {invalidate,previewPlant,clearPlantPreview,lawnAt,pointerPoint,camAxes,groundAt,nudgeWaypoint,removeSelectedWaypoint,selectedWaypoint:()=>resolvedSelectedPoint()?selectedPoint:null,clearWaypoint:()=>setSelectedPoint(null),update(s){if(state.mode==="plant"&&s.mode!=="plant")clearPlantPreview();const design=routes.placeBodies(s.design),refresh=design!==state.design||s.night!==state.night;const preview=s.draft!==state.draft||refresh;
   // A new tool starts clean; while a drag tool is active the right button orbits instead of panning.
-  if(s.mode!==state.mode||s.tool!==state.tool||s.active!==state.active){cancel();endLine();endMarquee();setSelectedPoint(null);hoverHandle=null;hoverSlide=null;surface.style.cursor="";anchor=null;stroke=null;dragDraw=null;shapePreview=null;cablePreview=null;feature=null;controls.enabled=true;controls.mouseButtons.RIGHT=s.mode==="draw"&&dragTools.includes(s.tool)?T.MOUSE.ROTATE:T.MOUSE.PAN}
-  if(s.sel!==state.sel){hoverHandle=null;hoverSlide=null;if(!lineDrag)surface.style.cursor="";if(selectedPoint&&selectedPoint.id!==s.sel)setSelectedPoint(null)}
+  if(s.mode!==state.mode||s.tool!==state.tool||s.active!==state.active){cancel();endLine();endMarquee();if(sideDrag)endSide(false);setSelectedPoint(null);hoverHandle=null;hoverSlide=null;hoverSide=null;surface.style.cursor="";anchor=null;stroke=null;dragDraw=null;shapePreview=null;cablePreview=null;feature=null;controls.enabled=true;controls.mouseButtons.RIGHT=s.mode==="draw"&&dragTools.includes(s.tool)?T.MOUSE.ROTATE:T.MOUSE.PAN}
+  if(s.sel!==state.sel){hoverHandle=null;hoverSlide=null;hoverSide=null;if(!lineDrag&&!sideDrag)surface.style.cursor="";if(selectedPoint&&selectedPoint.id!==s.sel)setSelectedPoint(null)}
   state={...s,design};refreshPreview();if(preview){const pts=s.draft||[];previewPath=pts.length>=2&&fitted&&s.routeStyle!=="hanging"?fitted.route(pts,{radius:s.mode==="cable"?.02:0,window:s.mode==="draw"}):routedPoints(pts,s.routeStyle||"corners",s.routeSag)}if(refresh)rebuild();else invalidate();syncGizmo()},preset,focus,zoom(f){const offset=cam.position.clone().sub(controls.target);offset.setLength(Math.min(controls.maxDistance,Math.max(controls.minDistance,offset.length()*f)));fly(controls.target.clone().add(offset),controls.target.clone(),220)},
- dispose(){disposed=true;gestures();editAbort.abort();clearTimeout(ctrlTimer);cancelAnimationFrame(axisFrame);gizmo?.detach();gizmo?.dispose();cancelAnimationFrame(raf);cancelAnimationFrame(moveRaf);observer.disconnect();controls.dispose();stage.dispose();document.removeEventListener("visibilitychange",visibility);window.removeEventListener("focus",visibility);scene.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[]))m.dispose()});gl?.dispose();host.replaceChildren()}}
+ dispose(){disposed=true;gestures();editAbort.abort();clearTimeout(ctrlTimer);cancelAnimationFrame(axisFrame);cancelAnimationFrame(sideFrame);gizmo?.detach();gizmo?.dispose();cancelAnimationFrame(raf);cancelAnimationFrame(moveRaf);observer.disconnect();controls.dispose();stage.dispose();document.removeEventListener("visibilitychange",visibility);window.removeEventListener("focus",visibility);scene.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[]))m.dispose()});gl?.dispose();host.replaceChildren()}}
 }
 

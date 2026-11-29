@@ -168,6 +168,7 @@ kbd{font:500 10.5px/1 var(--font-mono);color:var(--muted);background:#ffffff0f;b
 .rowMain span{overflow:hidden;text-overflow:ellipsis}
 .rowMain em{font-style:normal;font-size:10.5px;font-weight:600;color:var(--faint);border:1px dashed var(--line-2);border-radius:99px;padding:0 6px;margin-left:auto}
 .rowFlag{display:inline-flex;color:var(--amber);margin-left:auto}
+.rowMerged{display:inline-flex;color:var(--frost);opacity:.82;margin-left:4px}
 .rowFlag::after{white-space:normal;width:190px;text-align:left}
 .rowEye{min-height:0;padding:6px;color:var(--muted);opacity:0}
 .row:hover .rowEye,.rowEye:focus-visible,.row.off .rowEye{opacity:1}
@@ -237,6 +238,10 @@ kbd{font:500 10.5px/1 var(--font-mono);color:var(--muted);background:#ffffff0f;b
 .selection>button:not(.tool){min-height:32px;padding:5px 10px;background:#ffffff0d}
 .selection>button:not(.tool):hover{background:#ffffff1c}
 .selection>button.primary{background:linear-gradient(#ffd286,#ffb955)}
+.mergePills{display:inline-flex;align-items:center;gap:3px;padding:2px;border-radius:9px;background:#ffffff09;border:1px solid var(--line)}
+.mergePills button{min-height:26px;padding:0 7px;border:0;border-radius:7px;background:transparent;font-size:11.5px}
+.mergePills button:hover{background:#ffffff14}
+.mergePills button.on{background:var(--amber-wash);box-shadow:inset 0 0 0 1px #ffc46b66}
 .selIcon{display:grid;place-items:center;color:var(--pine)}
 .selText{min-width:0;margin:0 10px 0 6px;max-width:300px}
 .selText strong,.selText small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
