@@ -490,3 +490,21 @@ dialog.palette{width:min(600px,94vw);margin-top:12dvh;max-height:70dvh;overflow:
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 @media print{body{background:white;color:black}.appShell,dialog{display:none!important}.printSheet{display:grid;grid-template-columns:1fr 1fr;gap:4mm;color:black;font:12pt Arial}.printSheet>div{border:1px dashed #888;padding:4mm;break-inside:avoid;display:grid;gap:2mm}.printSheet small{color:#333}}
+.accountBtn{display:flex;align-items:center;gap:6px;min-height:32px;padding:4px 10px;border-radius:99px;font-size:12.5px}
+.accountBtn.signedIn b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--amber);color:#14100a;font-size:12px}
+.saveStatus.viewOnly{color:var(--muted)}
+.account p{margin:0 0 12px;line-height:1.45}.account small{color:var(--muted)}
+.account.wide{width:min(720px,calc(100vw - 32px))}
+.googleBtn{min-height:44px;display:flex;justify-content:center;margin:8px 0 4px}
+.accountTabs{display:flex;gap:4px;margin:0 0 14px;border-bottom:1px solid var(--line)}
+.accountTabs button{background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;padding:8px 10px;color:var(--muted)}
+.accountTabs button.on{color:var(--text);border-bottom-color:var(--amber)}
+.tokenForm{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;margin:0 0 14px}
+.tokenForm label{display:grid;gap:4px;font-size:12px;color:var(--muted);flex:1 1 140px}
+.tokenFresh{display:grid;gap:8px;margin:0 0 14px;padding:12px;border-radius:10px;background:var(--amber-wash)}
+.tokenRow{display:flex;gap:8px;align-items:center}.tokenRow code{flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px}
+.tokenList{width:100%;border-collapse:collapse;font-size:12.5px}
+.tokenList th{text-align:left;font-weight:600;color:var(--muted);padding:6px 4px;border-bottom:1px solid var(--line)}
+.tokenList td{padding:6px 4px;border-bottom:1px solid var(--line);vertical-align:middle}
+.tokenList td small{display:block}
+.account .muted{color:var(--muted)}

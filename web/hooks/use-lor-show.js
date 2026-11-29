@@ -36,7 +36,8 @@ async function decodeWaveform(bytes){
  }
 }
 
-export function useLorShow(projectId,onFramePaint){
+// `canEdit` is false for viewers: they can play the shared show but not change it.
+export function useLorShow(projectId,onFramePaint,{canEdit=true}={}){
  const [show,setShow]=useState(null);
  const [sequences,setSequences]=useState([]);
  const [audioBlobs,setAudioBlobs]=useState(()=>new Map());
@@ -137,6 +138,9 @@ export function useLorShow(projectId,onFramePaint){
  useEffect(()=>{busyRef.current=!!busy},[busy]);
  useEffect(()=>{playingRef.current=playing},[playing]);
  useEffect(()=>{activeFileRef.current=activeFile},[activeFile]);
+ const editRef=useRef(canEdit);
+ useEffect(()=>{editRef.current=canEdit},[canEdit]);
+ const readOnly=()=>new Error("Sign in with edit access to change the shared show.");
  const pending=()=>changed.current.files.size>0||changed.current.audio.size>0||changed.current.meta;
  const resetChanges=()=>{changed.current={files:new Set(),audio:new Set(),meta:false}};
 
@@ -182,7 +186,7 @@ export function useLorShow(projectId,onFramePaint){
    }
    // Never shared: share the show this browser already had.
    const local=await loadWorkspaceShow(key);
-   if(local?.sequences?.length||local?.show){
+   if((local?.sequences?.length||local?.show)&&editRef.current){
     apply(local,false);
     changed.current={files:new Set(local.sequences.map(s=>s.fileName)),audio:new Set(local.audioBlobs.keys()),meta:true};
     shared.current={version:remote.version,showId:newShowId()};
@@ -415,6 +419,7 @@ export function useLorShow(projectId,onFramePaint){
 
  // Import a full LOR .zip backup, an uncompressed folder, OR individual .loredit/.lms/.las/.lorprev/.lss/.mp3 files.
  const importFiles=useCallback(async fileList=>{
+  if(!editRef.current)throw readOnly();
   const files=Array.from(fileList||[]);
   if(!files.length)return null;
   const key=projectId||"default";
@@ -519,7 +524,7 @@ export function useLorShow(projectId,onFramePaint){
 
  // Mutate active sequence with Undo/Redo + IndexedDB persistence.
  const commitSequence=useCallback(updater=>{
-  if(!activeSeq)return;
+  if(!activeSeq||!editRef.current)return;
   const key=activeSeq.fileName;
   const next=typeof updater==="function"?updater(activeSeq):updater;
   if(!next||next===activeSeq)return;
@@ -536,7 +541,7 @@ export function useLorShow(projectId,onFramePaint){
  },[activeSeq,projectId,evaluateAt,syncHistory,markChanged]);
 
  const undoSeq=useCallback(()=>{
-  if(!activeSeq)return;
+  if(!activeSeq||!editRef.current)return;
   const key=activeSeq.fileName;
   const past=undoMap.current.get(key)||[];
   if(!past.length)return;
@@ -552,7 +557,7 @@ export function useLorShow(projectId,onFramePaint){
  },[activeSeq,projectId,evaluateAt,syncHistory,markChanged]);
 
  const redoSeq=useCallback(()=>{
-  if(!activeSeq)return;
+  if(!activeSeq||!editRef.current)return;
   const key=activeSeq.fileName;
   const future=redoMap.current.get(key)||[];
   if(!future.length)return;
@@ -593,6 +598,7 @@ export function useLorShow(projectId,onFramePaint){
  },[commitSequence]);
 
  const updateShow=useCallback(updater=>{
+  if(!editRef.current)return;
   setShow(cur=>{
    const next=typeof updater==="function"?updater(cur):updater;
    if(next)saveShowMetaToDb(projectId||"default",next).catch(()=>{});
@@ -602,6 +608,7 @@ export function useLorShow(projectId,onFramePaint){
  },[projectId,markChanged]);
 
  const clearShow=useCallback(async()=>{
+  if(!editRef.current)throw readOnly();
   setPlaying(false);
   const key=projectId||"default";
   // Clears the shared show for everyone (confirmed in the UI first).

@@ -3,10 +3,12 @@ import {id,sample,showSchema} from "../lib/show";
 const key="lampey.studio.v1";
 const read=()=>{try{return JSON.parse(localStorage.getItem(key))||{}}catch{return {}}};
 async function remote(path,opts){const r=await fetch("/api/projects"+path,opts);if(!r.ok)throw Object.assign(Error(r.statusText),{status:r.status});return r.json()}
-export function useProjects(){
+// `readOnly` blocks edits (signed out or a viewer); `onBlocked` explains why.
+export function useProjects({readOnly=false,onBlocked}={}){
  const [view,render]=useState(0),[list,setList]=useState([]),[message,setMessage]=useState("Opening…");
  const current=useRef(null),records=useRef(new Map()),sequence=useRef(0),past=useRef([]),future=useRef([]),active=useRef(true);
- const lastEdit=useRef(null);
+ const lastEdit=useRef(null),gate=useRef({readOnly,onBlocked});
+ useEffect(()=>{gate.current={readOnly,onBlocked}},[readOnly,onBlocked]);
  const bump=()=>{if(active.current)render(v=>v+1)};
  function persist(r){try{const data=read();data[r.id]={id:r.id,revision:r.revision,design:r.design,dirty:r.dirty,conflict:r.conflict};localStorage.setItem(key,JSON.stringify(data));return true}catch{return false}}
  function refresh(){return remote("").then(rows=>{if(active.current)setList(rows)}).catch(()=>{})}
@@ -30,14 +32,24 @@ export function useProjects(){
  },[]);
  function replace(next){const r=current.current;r.design=next;r.dirty=true;const local=persist(r);setMessage(r.conflict?"Conflict · save a copy":local?"Saved on device":"Saving…");schedule(r);bump()}
  function change(update,gesture){
+  if(gate.current.readOnly){gate.current.onBlocked?.();return}
   const before=current.current.design,next=typeof update==="function"?update(before):update;
   if(next===before)return;
   const now=performance.now(),previous=lastEdit.current;
   if(!gesture||previous?.key!==gesture||now-previous.time>350)past.current=[...past.current.slice(-39),before];
   lastEdit.current=gesture?{key:gesture,time:now}:null;future.current=[];replace(next)
  }
- function undo(){lastEdit.current=null;if(!past.current.length)return;future.current.push(current.current.design);replace(past.current.pop())}
- function redo(){lastEdit.current=null;if(!future.current.length)return;past.current.push(current.current.design);replace(future.current.pop())}
+ // Pick up saves made elsewhere (another browser, or an AI client over MCP) while nothing here is unsaved.
+ useEffect(()=>{
+  const check=async()=>{
+   const r=current.current;if(!r||r.dirty||r.busy||r.conflict||!r.revision||document.visibilityState!=="visible")return;
+   try{const head=await remote("?id="+encodeURIComponent(r.id)+"&head=1");if(head.revision>r.revision&&current.current===r&&!r.dirty)await open(r.id,true)}catch{}
+  };
+  const timer=setInterval(check,15000);window.addEventListener("focus",check);
+  return()=>{clearInterval(timer);window.removeEventListener("focus",check)};
+ },[]);// eslint-disable-line react-hooks/exhaustive-deps
+ function undo(){if(gate.current.readOnly){gate.current.onBlocked?.();return}lastEdit.current=null;if(!past.current.length)return;future.current.push(current.current.design);replace(past.current.pop())}
+ function redo(){if(gate.current.readOnly){gate.current.onBlocked?.();return}lastEdit.current=null;if(!future.current.length)return;past.current.push(current.current.design);replace(future.current.pop())}
  const projects=()=>Array.from(new Map([...Object.values(read()).map(r=>({id:r.id,name:r.design.name})),...list].map(r=>[r.id,r])).values());
  return {design:current.current?.design,id:current.current?.id,conflict:current.current?.conflict,status:message,change,open,create,projects,undo,redo,canUndo:past.current.length>0,canRedo:future.current.length>0,retry:()=>flush(current.current)};
 }

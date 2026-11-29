@@ -26,6 +26,10 @@ import {drawTools,toolDefaults,lightCount,seriesName,wallYaw} from "../lib/draw-
 import {applyRows,copyRows,findRow,pasteRows,removeRows,selectionCentre,setIcicleDrop,transformRows,translateRow} from "../lib/selection.js";
 import {convertToRectangle,detectRectangle,nearestWindowMount} from "../lib/strand-rect.js";
 import {isIcicle,toIcicle,icicleDrops,defaultDrop} from "../lib/icicle.js";
+import {agentTools} from "../lib/agent-tools.js";
+import {useAuth} from "../hooks/use-auth";
+import {AccountButton,AccountDialog} from "./account";
+import {registerTools} from "../lib/webmcp.js";
 import {findOverlappingFixture,mergeFixturesVisually,syncVisualGroupGeometry,unmergeFixturesVisually,visualGroupMembers} from "../lib/visual-merge.js";
 
 const tabs=[["Layout","layout"],["Network","network"],["Patch","patch"],["Matrix","matrix"],["Show","music"]];
@@ -39,7 +43,11 @@ function Viewport({state,events,engine}){const host=useRef(null),handlers=useRef
 }
 
 export default function Studio(){
- const store=useProjects(),design=store.design;
+ const {toasts,toast,dismiss,settle}=useToasts();
+ // Roles: signed-out visitors and viewers see the design but can't change it once sign-in is configured.
+ const auth=useAuth(),canEdit=auth.can("design:write");
+ const askToSignIn=useMemo(()=>()=>toast(auth.user?"Your role is view only. Ask an admin for edit access.":"Sign in to edit.",{id:"readonly",action:auth.user?null:{label:"Sign in",run:()=>dlg({kind:"account",view:"signin"})}}),[auth.user,toast]);
+ const store=useProjects({readOnly:!canEdit&&!auth.loading,onBlocked:askToSignIn}),design=store.design;
  const [tab,setTab]=useState("Layout"),[dialog,dlg]=useState(null),[sel,setSel]=useState(""),[group,setGroup]=useState([]),[boxTool,setBoxTool]=useState(false),[hover,setHover]=useState(""),[search,filter]=useState(""),[play,setPlay]=useState(false),[view,setView]=useState("Street"),[mode,setMode]=useState("select"),[draft,setDraft]=useState([]),[pending,setPending]=useState(null),[ready,setReady]=useState(false),[mobile,setMobile]=useState(false),[projectName,setProjectName]=useState(""),[full,setFull]=useState(false);
  const [night,setNight]=usePref("night",true),[labels,setLabels]=usePref("labels",false),[wiring,setWiring]=usePref("wiring",false),[panel,setPanel]=usePref("panel",true),[axes,setAxes]=usePref("axes",true),[allOn,setAllOn]=usePref("allOn",false);
  const [wiringFilter,setWiringFilter]=useState("all"),[activePt,setActivePt]=useState(null);
@@ -53,9 +61,8 @@ export default function Studio(){
  const [tool,setTool]=usePref("tool","path"),[toolOpts,setToolOpts]=usePref("toolOpts",toolDefaults),[spacing,setSpacing]=usePref("spacing",3),[preset,setPresetName]=usePref("preset","Pixel strand");
  const [series,setSeries]=useState(false),[turn,setTurn]=useState(null),[repeat,setRepeat]=useState(false);
  const [lift,setLift]=useState(0);const draftNormals=useRef([]);const viewport=useRef(null),searchBox=useRef(null),keys=useRef(null);
- const {toasts,toast,dismiss,settle}=useToasts();
  const engine=useRef(null),file=useRef(null);const issues=useMemo(()=>design?review(design):[],[design]);
- const lor=useLorShow(store.id,()=>engine.current?.invalidate?.());
+ const lor=useLorShow(store.id,()=>engine.current?.invalidate?.(),{canEdit:auth.can("show:write")});
  const frameSampler=useMemo(()=>lor.activeSeq&&sceneDesign?createSceneFrameSampler(sceneDesign,lor.activeSeq,lor.frameRef):null,[sceneDesign,lor.activeSeq,lor.frameRef]);
  const showDriving=!!lor.activeSeq&&(lor.playing||lor.currentCs>0);
  const f=design?.fixtures.find(v=>v.id===sel);
@@ -69,6 +76,10 @@ export default function Studio(){
  useEffect(()=>{if(tab!=="Layout"){setPlay(false);reset()}},[tab]);
  useEffect(()=>{const fn=e=>keys.current?.(e);window.addEventListener("keydown",fn);return()=>window.removeEventListener("keydown",fn)},[]);
  useEffect(()=>{const fn=()=>setFull(!!document.fullscreenElement);document.addEventListener("fullscreenchange",fn);return()=>document.removeEventListener("fullscreenchange",fn)},[]);
+ // WebMCP: AI agents in the browser call the planner's tools against the latest render.
+ const agent=useRef(null);
+ useEffect(()=>{agent.current=agentApi});
+ useEffect(()=>registerTools(agentTools,()=>agent.current?.()),[]);
  if(!design)return <main className="opening"><img src="/favicon.svg" width="52" height="52" alt=""/><Bulbs/><span>{store.status==="Could not open project"?store.status:"Opening Lampey Lights"}</span></main>;
  const setError=message=>toast(message,{kind:"error"});
  function pick(v){setSel(v);setGroup([])}
@@ -166,6 +177,25 @@ export default function Studio(){
  }
  function makeStrand(fx){if(fx&&!fx.locked){const {icicle,...row}=fx;void icicle;upsert("fixtures",row)}}
  function cycleDrop(fx){if(fx&&!fx.locked)upsert("fixtures",{...fx,icicle:icicleDrops[(icicleDrops.indexOf(fx.icicle)+1)%icicleDrops.length]})}
+ // Strand conversions for agents; `drop` is the longest icicle in inches.
+ function convertStrand(key,to,drop){
+  const fx=design.fixtures.find(x=>x.id===key);if(!fx||fx.locked)return;
+  if(to==="strand"){makeStrand(fx);return}
+  if(to==="rectangle"){const {icicle,...plain}=fx;void icicle;makeRectangle(plain);return}
+  const dropM={6:icicleDrops[0],12:icicleDrops[1],18:icicleDrops[2]}[drop];
+  if(isIcicle(fx)){if(dropM)upsert("fixtures",{...fx,icicle:dropM});return}
+  const flat=toIcicle(fx.points,fx.normals);if(!flat)return;
+  upsert("fixtures",{...fx,points:flat.points,normals:flat.normals,mount:"",icicle:dropM||defaultDrop});
+ }
+ // The planner's state and actions, as the WebMCP tools in lib/agent-tools.js see them.
+ function agentApi(){
+  return {canEdit,addFixture:row=>{upsert("fixtures",row);reset();pick(row.id);setTab("Layout")},design,tab,tabs:tabs.map(t=>t[0]),view,views,selection,issues,patchText,show:lor,canUndo:store.canUndo,canRedo:store.canRedo,
+   toggles:{night,allLightsOn:allOn,labels,wiring},
+   select:list=>{reset();choose(list);if(list.length)setTab("Layout")},frame:key=>setTimeout(()=>frame(key),30),
+   setVisible:setVisibleIds,setLocked:lockIds,updateLight:row=>upsert("fixtures",row),convert:convertStrand,remove:list=>{reset();choose(list);removeIds(list)},
+   setTab,goView,setToggle:(k,v)=>({night:setNight,allLightsOn:setAllOn,labels:setLabels,wiring:setWiring})[k](v),
+   undo:()=>store.undo(),redo:()=>store.redo()};
+ }
  function fitToWindow(fx,win){
   if(!fx||!win||fx.locked)return;
   const next=upsert("fixtures",{...fx,points:win.points,normals:win.normals,mount:win.id});
@@ -365,8 +395,10 @@ export default function Studio(){
   else if(p)begin({...p,locked:false,id:id(),name:(p.name+" copy").slice(0,160)},"plant");
  }
  function editSelection(){if(f)edit(f);else if(d)box(d);else if(p)dlg({kind:"plant",v:p});else if(c)cableForm(c,true)}
- function removeMany(){const rows=rowsFor(selection),what=plural(rows.length,"item");dlg({kind:"confirm",title:"Remove "+what+"?",detail:"Mounted and patched lights stay in the show.",action:()=>{store.change(removeRows(design,rows));pick("");close();toast("Removed "+what,{action:{label:"Undo",run:()=>store.undo()}})}})}
- function lockMany(on){store.change(current=>applyRows(current,selection.map(key=>findRow(current,key)).filter(Boolean).map(({group:kind,row})=>({group:kind,row:{...row,locked:on}}))))}
+ function removeMany(){removeIds(selection)}
+ function removeIds(list){const rows=rowsFor(list),what=plural(rows.length,"item");dlg({kind:"confirm",title:"Remove "+what+"?",detail:"Mounted and patched lights stay in the show.",action:()=>{store.change(removeRows(design,rows));pick("");close();toast("Removed "+what,{action:{label:"Undo",run:()=>store.undo()}})}})}
+ function lockMany(on){lockIds(selection,on)}
+ function lockIds(list,on){store.change(current=>applyRows(current,list.map(key=>findRow(current,key)).filter(Boolean).map(({group:kind,row})=>({group:kind,row:{...row,locked:on}}))))}
  // Show or hide any mix of lights, plants, boxes and cables by id.
  function setVisibleIds(ids,on){
   const want=new Set(ids),flip=rows=>rows&&rows.map(v=>want.has(v.id)&&(v.visible!==false)!==on?{...v,visible:on}:v);
@@ -497,7 +529,8 @@ export default function Studio(){
   <div className="rightTop">
    <button className="paletteBtn" aria-label="Open command palette" onClick={()=>dlg({kind:"palette"})}><I n="search" size={15}/><span>Search</span><Kbd>Ctrl K</Kbd></button>
    <div className="history"><Tool n="undo" label="Undo" tip="Undo · Ctrl Z" pos="down" action={undo} disabled={!store.canUndo}/><Tool n="redo" label="Redo" tip="Redo · Ctrl Shift Z" pos="down" action={redo} disabled={!store.canRedo}/></div>
-   <button className={"saveStatus "+status} onClick={store.conflict?chooseProject:store.retry}><i/><span>{store.status}</span></button>
+   {canEdit?<button className={"saveStatus "+status} onClick={store.conflict?chooseProject:store.retry}><i/><span>{store.status}</span></button>:<button className="saveStatus viewOnly" onClick={askToSignIn}><I n="eye" size={14}/><span>View only</span></button>}
+   <AccountButton auth={auth} open={v=>dlg({kind:"account",view:v})}/>
    <button className="projectBtn" aria-label={"Projects, current: "+design.name} onClick={chooseProject}><I n="folder"/><span>{design.name}</span><I n="down" size={14}/></button>
    <Tool n="keyboard" label="Keyboard shortcuts" tip="Shortcuts · ?" pos="down-end" className="helpBtn" action={()=>dlg({kind:"shortcuts"})}/>
   </div>
@@ -559,6 +592,7 @@ export default function Studio(){
  <input type="file" hidden ref={file} accept=".json,application/json" onChange={importFile}/>
  {dialog?.kind==="palette"&&<CommandPalette items={palette()} close={close}/>}
  {dialog?.kind==="shortcuts"&&<Shortcuts close={close}/>}
+ {dialog?.kind==="account"&&<AccountDialog auth={auth} view={dialog.view} setView={v=>dlg({kind:"account",view:v})} close={close} toast={toast}/>}
  {dialog?.kind==="tools"&&<Toolbox engine={engine} dropPlant={placePlant} openLayout={()=>setTab("Layout")} initial={dialog.tab} close={close} equipment={placeEquipment} cable={k=>cableForm(defaultCable(k))} plant={k=>begin(newPlant(k),"plant")} light={([name,shape,type,count,color])=>{const v={...defaultFixture(),name,zone:"Front yard",shape,type,count,color,mount:"porch.fascia",points:[]};if(shape==="run"){close();drawStrand(name)}else begin(v,"prop")}}/>}
  {dialog?.kind==="cable"&&<CableForm initial={dialog.v} existing={dialog.existing} design={design} close={close} remove={()=>remove("cables",dialog.v)} commit={saveCable}/>}
  {dialog?.kind==="plant"&&<PlantForm initial={dialog.v} close={close} remove={()=>remove("plants",dialog.v)} commit={v=>{upsert("plants",v);close()}}/>}

@@ -35,6 +35,9 @@ function executeD1(...args) {
     "--local", "--config", config, "--persist-to", state, ...args], {stdio: "inherit", windowsHide: true});
 }
 
+const sha256 = text => createHash("sha256").update(text).digest("hex");
+const ownerEmail = "owner@example.test", sessionToken = "lls_verify-session";
+
 let worker;
 try {
   for (const [i, name] of migrations.entries()) {
@@ -46,13 +49,18 @@ try {
       executeD1("--command", `INSERT INTO designs (id,name,body,revision,updated) VALUES ('${legacyId}','Existing show','${JSON.stringify(legacy)}',7,1)`);
     }
   }
+  // An owner and a browser session, seeded the way the first owner is seeded on the Site.
+  executeD1("--command", `INSERT INTO members (email,role,created) VALUES ('${ownerEmail}','owner',1); INSERT INTO sessions (token_hash,email,name,created,expires) VALUES ('${sha256(sessionToken)}','${ownerEmail}','Owner',1,${Date.now() + 86400000})`);
   worker = await unstable_dev("dist/server/index.js", {
     config, local: true, ip: "127.0.0.1", port: 0, inspectorPort: 0, persistTo: state,
     experimental: {watch: false, disableExperimentalWarning: true, disableDevRegistry: true}
   });
+  // Requests act as the seeded owner unless marked `anonymous`, since sign-in is configured.
   async function request(path, init, expected = 200) {
-    const response = await worker.fetch(path, {...init, signal: AbortSignal.timeout(15000)});
-    assert.equal(response.status, expected, `${init?.method || "GET"} ${path} returned ${response.status}`);
+    const {anonymous, ...rest} = init || {};
+    const headers = {...(anonymous || rest.headers?.Authorization ? {} : {Cookie: "ll_session=" + sessionToken}), ...rest.headers};
+    const response = await worker.fetch(path, {...rest, headers, signal: AbortSignal.timeout(15000)});
+    if (response.status !== expected) assert.fail(`${init?.method || "GET"} ${path} returned ${response.status}: ${(await response.text()).slice(0, 400)}`);
     return response;
   }
   const html = await (await request("/")).text();
@@ -65,6 +73,7 @@ try {
   assert.equal(model.toString("ascii", 0, 4), "glTF", "The model URL did not serve a GLB");
   assert.deepEqual(model, await readFile("public/property.glb"), "Served model differs from source");
 
+  assert.match(await (await request("/llms.txt")).text(), /^# Lampey Lights Studio/, "llms.txt is not served");
   const read = async id => (await request("/api/projects?id=" + id)).json();
   const save = async (id, revision, design, expected = 200) => (await request("/api/projects", {
     method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id, revision, design})
@@ -108,7 +117,50 @@ try {
   await request(showApi + "?project=new-show", {method: "DELETE"});
   const cleared = await (await request(showApi + "?project=new-show")).json();
   assert.ok(cleared.cleared && cleared.manifest === null && cleared.version === 3);
-  console.log("Sites worker served the planner, client script and model, upgraded a legacy design, saved a new show, and shared a Light-O-Rama show.");
+
+  // Roles, personal access tokens and the MCP endpoint.
+  const asOwner = {Cookie: "ll_session=" + sessionToken};
+  const jsonBody = (method, body, headers = {}) => ({method, headers: {"Content-Type": "application/json", ...headers}, body: JSON.stringify(body)});
+  const anon = await (await request("/api/auth", {anonymous: true})).json();
+  assert.equal(anon.user, null);
+  assert.equal(anon.role, anon.authEnabled ? "viewer" : "editor", "Signed-out visitors view once sign-in is configured");
+  if (anon.authEnabled) {
+    assert.match(anon.googleClientId, /\.apps\.googleusercontent\.com$/);
+    await request("/api/projects?id=new-show", {anonymous: true});
+    await request("/api/projects", {anonymous: true, ...jsonBody("PUT", {id: "new-show", revision: 0, design: sample()})}, 401);
+    await request("/api/shows?project=new-show", {anonymous: true, method: "DELETE"}, 401);
+  }
+  const me = await (await request("/api/auth", {headers: asOwner})).json();
+  assert.equal(me.user.email, ownerEmail);
+  assert.equal(me.role, "owner");
+  await request("/api/members", {anonymous: true}, 401);
+  await request("/api/members", jsonBody("PUT", {email: "Editor@Example.test", role: "editor"}, asOwner));
+  assert.ok((await (await request("/api/members", {headers: asOwner})).json()).members.some(m => m.email === "editor@example.test" && m.role === "editor"));
+  await request("/api/members?email=" + ownerEmail, {method: "DELETE", headers: asOwner}, 403);
+  // A cross-site request can't ride the session cookie.
+  await request("/api/tokens", jsonBody("POST", {name: "Evil", role: "owner"}, {...asOwner, Origin: "https://evil.example"}), 403);
+  const editorToken = (await (await request("/api/tokens", jsonBody("POST", {name: "Claude", role: "editor", days: 30}, asOwner))).json()).token;
+  const viewerToken = (await (await request("/api/tokens", jsonBody("POST", {name: "Reader", role: "viewer"}, asOwner))).json()).token;
+  assert.match(editorToken, /^llt_/);
+  const mcp = (token, message, expected = 200) => request("/api/mcp", jsonBody("POST", message, token ? {Authorization: "Bearer " + token} : {}), expected);
+  await mcp(null, {jsonrpc: "2.0", id: 1, method: "ping"}, 401);
+  await mcp("llt_wrong", {jsonrpc: "2.0", id: 1, method: "ping"}, 401);
+  const init = await (await mcp(editorToken, {jsonrpc: "2.0", id: 1, method: "initialize", params: {protocolVersion: "2025-06-18", capabilities: {}, clientInfo: {name: "verify", version: "1"}}})).json();
+  assert.equal(init.result.serverInfo.name, "lampey-lights");
+  await mcp(editorToken, {jsonrpc: "2.0", method: "notifications/initialized"}, 202);
+  const before = (await (await request("/api/projects?id=new-show&head=1")).json()).revision;
+  const add = await (await mcp(editorToken, {jsonrpc: "2.0", id: 2, method: "tools/call", params: {name: "add_strand", arguments: {design_id: "new-show", mount: "porch.rail.left", name: "MCP strand"}}})).json();
+  assert.equal(add.result.isError, false, add.result.content?.[0]?.text);
+  assert.equal((await (await request("/api/projects?id=new-show&head=1")).json()).revision, before + 1);
+  assert.ok((await read("new-show")).design.fixtures.some(f => f.name === "MCP strand"), "MCP edit was not saved");
+  const viewerAdd = await (await mcp(viewerToken, {jsonrpc: "2.0", id: 3, method: "tools/call", params: {name: "add_strand", arguments: {design_id: "new-show", mount: "porch.rail.left"}}})).json();
+  assert.equal(viewerAdd.result.isError, true);
+  const tokens = (await (await request("/api/tokens", {headers: asOwner})).json()).tokens;
+  await request("/api/tokens?id=" + tokens.find(t => t.name === "Claude").id, {method: "DELETE", headers: asOwner});
+  await mcp(editorToken, {jsonrpc: "2.0", id: 4, method: "ping"}, 401);
+  await request("/api/auth", {method: "DELETE", headers: asOwner});
+  assert.equal((await (await request("/api/auth", {headers: asOwner})).json()).user, null, "Signing out ends the session");
+  console.log("Sites worker served the planner, client script and model, upgraded a legacy design, saved a new show, shared a Light-O-Rama show, and enforced roles, access tokens and MCP.");
 } finally {
   try { await worker?.stop(); }
   finally { await rm(state, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}); }

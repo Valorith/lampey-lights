@@ -1,0 +1,60 @@
+# Lampey Lights Studio
+
+> A browser planner for a home Christmas light display: a 3D model of the property with every light strand, prop, plant and controller placed on it, Light-O-Rama network and channel patching, and a Light-O-Rama show player and editor whose sequences light the 3D model.
+
+## Using the planner as an agent
+
+The open planner registers WebMCP tools (`document.modelContext`) in browsers that support them. Prefer these tools over clicking the interface: they act as the person using the page, validate their input, and return JSON. Call `get_overview` first.
+
+- `get_overview`: design name, counts, zones, current tab, camera, view toggles, selection, error count, loaded show
+- `find_items`: search lights, plants, controller boxes and cables by name or zone; returns ids
+- `get_item`: full saved record for one item
+- `get_issues`: patch and layout problems, such as channel clashes
+- `select_items`: select items and point the 3D camera at them
+- `set_visibility`, `set_locked`: show/hide or lock/unlock items
+- `update_light`: rename, recolour, change effect, brightness, bulb count or zone
+- `convert_strand`: turn a strand into icicles, back into a strand, or into a rectangle
+- `set_view`: tab, camera preset, night/daylight, all lights on, labels, wiring
+- `control_show`: play, pause, stop, seek or open a Light-O-Rama sequence
+- `undo_redo`: undo or redo the last design change
+- `list_mount_guides`: named rooflines, rails, fences and windows to hang lights on
+- `add_strand`: draw a strand along a guide, part of one, or through points
+- `remove_items`: asks the person to confirm removal in the planner
+
+## MCP server
+
+`POST /api/mcp` is a Model Context Protocol endpoint (Streamable HTTP, stateless JSON responses). Authenticate with a personal access token from the planner's account menu: `Authorization: Bearer llt_…`. A token never has more access than the member who made it. Example: `claude mcp add --transport http lampey-lights https://<site>/api/mcp --header "Authorization: Bearer <token>"`.
+
+Tools: `whoami`, `list_designs`, `get_overview`, `find_items`, `get_item`, `get_issues`, `list_mount_guides`, `get_show`, and for editors `add_strand`, `update_light`, `set_visibility`, `set_locked`, `convert_strand`, `remove_items` (needs `confirm: true`). Edits save straight to the shared design; open planners pick them up.
+
+## Access
+
+Sign in with Google. Roles: viewer (see and play), editor (change designs and the shared show), admin (also manage members), owner (also manage admins). Signed-out visitors can view.
+
+## Tabs
+
+- Layout: the 3D scene. Draw strands, place props, plants and controller boxes, route cables.
+- Network: Light-O-Rama, sACN and pixel controller networks and boxes.
+- Patch: which controller output each light uses.
+- Matrix: a channel grid of every network, box and output.
+- Show: load a Light-O-Rama show (.zip backup, folder, or .loredit/.lms/.las/.lss/.lorprev and audio files), play it on the 3D model, and edit sequences on a timeline. The loaded show is shared with everyone who opens the planner.
+
+## HTTP API
+
+JSON over HTTPS, same origin. Reads need viewer access and writes need editor access, from a session cookie or a Bearer token. Responses are not cached unless noted.
+
+- `GET /api/projects`: list saved designs `[{id, name, revision, updated}]`
+- `GET /api/projects?id=ID`: `{design, revision}`; add `&head=1` for just the revision
+- `PUT /api/projects` with `{id, revision, design}`: save; `revision` is the one you read (0 creates). Returns `{revision}`, or 409 if someone saved first.
+- `GET /api/shows?project=ID`: the shared Light-O-Rama show `{version, showId, name, cleared, manifest}`; add `&head=1` to omit the manifest
+- `GET /api/shows?blob=SHA256&part=N`: one base64 part of a show file (cacheable)
+- `POST /api/shows` with `{hashes}`: `{have: {hash: [parts]}}` for parts already stored
+- `PUT /api/shows?blob=SHA256&part=N&parts=P` with a base64 body: store a file part
+- `PUT /api/shows?project=ID` with `{manifest, showId, baseVersion, force?}`: publish a show; 409 if it changed since `baseVersion`
+- `DELETE /api/shows?project=ID`: clear the shared show for everyone
+
+- `GET /api/auth`: the caller's role and permissions; `POST` `{credential}` with a Google ID token signs in; `DELETE` signs out
+- `GET|PUT|DELETE /api/members`: admins manage members `{email, role}`
+- `GET|POST|DELETE /api/tokens`: a signed-in member's access tokens
+
+Units: positions are metres in the property model (y up). Colours are `#rrggbb`.

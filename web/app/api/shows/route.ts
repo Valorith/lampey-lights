@@ -1,4 +1,5 @@
 import {env} from "cloudflare:workers";
+import {authorize,drain} from "../../../lib/auth-server";
 import {hashPattern,manifestFiles,manifestSchema,maxParts,partBytes,projectPattern} from "../../../lib/show-share";
 
 // The shared Light-O-Rama show for a project, plus the content-addressed file parts it names.
@@ -13,6 +14,7 @@ const current=(project:string)=>db().prepare("SELECT show_id,version,name,manife
 const head=(row:Row|null)=>row?{version:row.version,showId:row.show_id,name:row.name,cleared:!row.manifest}:{version:0,showId:"",name:"",cleared:false};
 
 export async function GET(req:Request){
+ const a=await authorize(req,"show:read");if("response" in a)return a.response;
  const url=new URL(req.url),project=url.searchParams.get("project")||"",blob=url.searchParams.get("blob")||"";
  if(blob){
   const part=Number(url.searchParams.get("part")||0);
@@ -30,6 +32,7 @@ export async function GET(req:Request){
 
 // {hashes:[...]} → {have:{hash:[part,…]}} so uploads skip parts already stored.
 export async function POST(req:Request){
+ const a=await authorize(req,"show:write");if("response" in a)return a.response;
  let hashes:unknown;
  try{hashes=(await req.json())?.hashes}catch{return json({error:"Invalid request"},400)}
  if(!Array.isArray(hashes)||hashes.length>1000||!hashes.every(h=>typeof h==="string"&&hashPattern.test(h)))return json({error:"Invalid request"},400);
@@ -44,10 +47,11 @@ export async function POST(req:Request){
 }
 
 export async function PUT(req:Request){
+ const a=await authorize(req,"show:write");if("response" in a)return a.response;
  const url=new URL(req.url),blob=url.searchParams.get("blob");
  if(blob!==null){
   const part=Number(url.searchParams.get("part")),parts=Number(url.searchParams.get("parts"));
-  if(!hashPattern.test(blob)||!Number.isInteger(parts)||parts<1||parts>maxParts||!Number.isInteger(part)||part<0||part>=parts)return json({error:"Invalid file part"},400);
+  if(!hashPattern.test(blob)||!Number.isInteger(parts)||parts<1||parts>maxParts||!Number.isInteger(part)||part<0||part>=parts){await drain(req);return json({error:"Invalid file part"},400)}
   const data=await req.text();
   if(!data.length||data.length>maxPartChars||!/^[A-Za-z0-9+/]+=*$/.test(data))return json({error:"Invalid file part"},400);
   await db().prepare("INSERT OR REPLACE INTO lor_blobs(hash,part,parts,data,created) VALUES(?,?,?,?,?)").bind(blob,part,parts,data,Date.now()).run();
@@ -82,6 +86,7 @@ export async function PUT(req:Request){
 
 // Clearing keeps the row, so browsers holding an older local copy know not to share it again.
 export async function DELETE(req:Request){
+ const a=await authorize(req,"show:write");if("response" in a)return a.response;
  const url=new URL(req.url),project=url.searchParams.get("project")||"";
  if(!projectPattern.test(project))return json({error:"Invalid project"},400);
  const row=await current(project);
