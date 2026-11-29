@@ -12,9 +12,10 @@ function Group({title,rows,open,toggleAll,children}){
  </summary>{children}</details>
 }
 
-export function SceneList({design,routes,sel,search,setSearch,searchRef,issues,select,frame,setVisible,unhideAll,hideUnpatched,hover,openToolbox,collapse,closeMobile,open}){
+export function SceneList({design,routes,sel,selection=[],selectIds,toggleId,setVisibleIds,search,setSearch,searchRef,issues,select,frame,setVisible,unhideAll,hideUnpatched,hover,openToolbox,collapse,closeMobile,open}){
  const list=useRef(null),query=search.trim().toLowerCase();
- const [vis,setVis]=useState("all");
+ const [vis,setVis]=useState("all");const anchor=useRef("");
+ const picked=new Set(selection),many=picked.size>1;
  const matchesVis=v=>vis==="all"?true:vis==="hidden"?v.visible===false:v.visible!==false;
  const zones=[...new Set(design.fixtures.map(x=>x.zone))];
  const shown=design.fixtures.filter(x=>matchesVis(x)&&(x.name+" "+x.zone).toLowerCase().includes(query));
@@ -29,12 +30,24 @@ export function SceneList({design,routes,sel,search,setSearch,searchRef,issues,s
  const lights=design.fixtures.reduce((a,x)=>a+x.count,0);
  // Keep the row for whatever was picked in the 3D view within sight.
  useEffect(()=>{if(!sel)return;const row=list.current?.querySelector(".row.selected");if(!row)return;const group=row.closest("details");if(group&&!group.open)group.open=true;row.scrollIntoView({block:"nearest"})},[sel]);
- const row=(v,group,lead)=>{const isShown=v.visible!==false;return <div key={v.id} className={"row"+(v.id===sel?" selected":"")+(!isShown?" off":"")} onMouseEnter={()=>hover(v.id)} onMouseLeave={()=>hover("")}>
-  <button type="button" className="rowMain" onClick={()=>select(v.id,group)} onDoubleClick={()=>frame(v.id)}>{lead}<span>{v.name}</span>
+ // Rows in on-screen order, for Shift-click ranges.
+ const order=[...zones.flatMap(z=>shown.filter(x=>x.zone===z)),...extras.flatMap(g=>g.rows),...cableSections.flatMap(s=>s.rows)].map(v=>v.id);
+ function click(e,v,group){
+  if((e.shiftKey||e.ctrlKey||e.metaKey)&&selectIds){
+   if(e.shiftKey&&order.includes(anchor.current)){const a=order.indexOf(anchor.current),b=order.indexOf(v.id),range=order.slice(Math.min(a,b),Math.max(a,b)+1);selectIds(e.ctrlKey||e.metaKey?[...new Set([...selection,...range])]:range);return}
+   anchor.current=v.id;toggleId(v.id);return;
+  }
+  anchor.current=v.id;select(v.id,group);
+ }
+ const eye=(v,group,on)=>many&&picked.has(v.id)&&setVisibleIds?setVisibleIds(selection,on):setVisible(group,[v],on);
+ const byId=new Map([...design.fixtures,...(design.plants||[]),...design.devices,...(design.cables||[])].map(v=>[v.id,v]));
+ const anyShown=selection.some(id=>byId.get(id)?.visible!==false);
+ const row=(v,group,lead)=>{const isShown=v.visible!==false;return <div key={v.id} className={"row"+(picked.has(v.id)||v.id===sel?" selected":"")+(!isShown?" off":"")} onMouseEnter={()=>hover(v.id)} onMouseLeave={()=>hover("")}>
+  <button type="button" className="rowMain" onClick={e=>click(e,v,group)} onDoubleClick={()=>frame(v.id)}>{lead}<span>{v.name}</span>
    {group==="fixtures"&&v.visualGroup&&<b className="rowMerged" data-tip="Visually merged · independent channel" data-tip-pos="down-end"><I n="layers" size={12}/></b>}
    {group==="fixtures"&&!v.points.length&&<em>Unplaced</em>}
    {flagged.has(v.id)&&<b className="rowFlag" data-tip={flagged.get(v.id)} data-tip-pos="down-end"><I n="alert" size={14}/></b>}</button>
-  <button type="button" className="plain rowEye" aria-label={(isShown?"Hide ":"Show ")+v.name} data-tip={isShown?"Hide":"Unhide"} data-tip-pos="down-end" onClick={()=>setVisible(group,[v],!isShown)}><I n={isShown?"eye":"eyeOff"} size={15}/></button>
+  <button type="button" className="plain rowEye" aria-label={(isShown?"Hide ":"Show ")+(many&&picked.has(v.id)?selection.length+" selected":v.name)} data-tip={(isShown?"Hide":"Unhide")+(many&&picked.has(v.id)?" selected":"")} data-tip-pos="down-end" onClick={()=>eye(v,group,!isShown)}><I n={isShown?"eye":"eyeOff"} size={15}/></button>
  </div>};
  const forceOpen=!!query||vis==="hidden";
  return <aside className={"library"+(open?" mobileOpen":"")} aria-label="Scene">
@@ -49,6 +62,10 @@ export function SceneList({design,routes,sel,search,setSearch,searchRef,issues,s
   {(hiddenCount>0||unpatchedVisible>0)&&<div className="visQuick">
    {hiddenCount>0&&unhideAll&&<button type="button" onClick={()=>{unhideAll();if(vis==="hidden")setVis("all")}}><I n="eye" size={13}/>Unhide all ({hiddenCount})</button>}
    {unpatchedVisible>0&&hideUnpatched&&<button type="button" onClick={hideUnpatched}><I n="eyeOff" size={13}/>Hide unused ({unpatchedVisible})</button>}
+  </div>}
+  {many&&<div className="multiBar"><I n="layers" size={14}/><span><b>{selection.length}</b> selected</span>
+   {setVisibleIds&&<button type="button" className="plain" aria-label={anyShown?"Hide selected":"Show selected"} data-tip={anyShown?"Hide selected":"Show selected"} data-tip-pos="down-end" onClick={()=>setVisibleIds(selection,!anyShown)}><I n={anyShown?"eye":"eyeOff"} size={15}/></button>}
+   <button type="button" className="plain" aria-label="Clear selection" data-tip="Clear selection" data-tip-pos="down-end" onClick={()=>select("")}><I n="x" size={14}/></button>
   </div>}
   <div className="groupList" ref={list}>
    {!design.fixtures.length&&!query&&vis==="all"&&<Empty title="No lights yet"><button type="button" className="primary" onClick={openToolbox}><I n="plus" size={15}/>Add lights</button></Empty>}

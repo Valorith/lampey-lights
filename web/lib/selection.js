@@ -42,7 +42,7 @@ export function applyRows(design,rows){
  for(const {group,row} of rows){
   if(group!=="fixtures"||!row.visualGroup)continue;
   const old=design.fixtures.find(f=>f.id===row.id);
-  const moved=!old||old.points!==row.points||old.size!==row.size||old.yaw!==row.yaw||old.rotation!==row.rotation;
+  const moved=!old||old.points!==row.points||old.size!==row.size||old.yaw!==row.yaw||old.rotation!==row.rotation||old.icicle!==row.icicle;
   if(!moved)continue;
   const synced=syncVisualGroupGeometry(next,row);
   // Keep any explicitly passed sibling rows intact; sync the rest.

@@ -95,6 +95,7 @@ function copyShapeFrom(target,row){
    points:target.points.map(p=>[...p]),
    normals:target.normals?target.normals.map(n=>n?[...n]:null):undefined,
    mount:target.mount||"",
+   icicle:target.icicle,
    plant:undefined,endPlant:undefined,dressing:undefined
   };
  }

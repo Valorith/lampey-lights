@@ -62,6 +62,7 @@ const paths={
  path:"M4 19 9 8l6 8 5-11 M4 19h.01 M9 8h.01 M15 16h.01 M20 5h.01",
  line:"M5 19 19 5 M5 19h.01 M19 5h.01",
  rect:"M4 6h16v12H4z",
+ icicles:"M2 6q10 3 20 0 M5 7v8m4-7v12m4-12v6m4-6v10m4-11v6",
  circle:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0",
  arc:"M3 19a9 9 0 0 1 18 0",
  swag:"M2 7q5 11 10 0 M12 7q5 11 10 0",

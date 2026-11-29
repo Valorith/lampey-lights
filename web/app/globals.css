@@ -173,6 +173,10 @@ kbd{font:500 10.5px/1 var(--font-mono);color:var(--muted);background:#ffffff0f;b
 .rowEye{min-height:0;padding:6px;color:var(--muted);opacity:0}
 .row:hover .rowEye,.rowEye:focus-visible,.row.off .rowEye{opacity:1}
 .row.off .rowMain{color:var(--faint)}
+.multiBar{display:flex;align-items:center;gap:8px;margin:0 0 6px;padding:4px 4px 4px 10px;border-radius:8px;background:var(--amber-wash);color:var(--amber);font-size:12px}
+.multiBar span{flex:1;color:var(--text)}
+.multiBar button{min-height:0;padding:5px;color:var(--muted)}
+.multiBar button:hover{color:var(--text)}
 .row.off .lamp{box-shadow:none;opacity:.4}.row.off .wire{opacity:.4}
 .libBottom{display:flex;align-items:center;gap:9px;border-top:1px solid var(--line);color:var(--muted);font-size:12px;padding:13px 6px;margin:0 -12px;padding-inline:18px}
 .libBottom b{color:var(--text);font-weight:650}

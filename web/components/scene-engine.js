@@ -18,6 +18,7 @@ import {plantMesh} from "./plant-mesh.js";
 import {routeLength,beamDirection,floodScale,lampOrigin,cablePoints,routedPoints,connected,measuredLength,cableGroup,endpoints} from "../lib/stage";
 import {shapePath,measure,along,nearestOnPath,simplify,describe,lightCount,wallYaw,dragTools,toolDefaults} from "../lib/draw-tools.js";
 import {detectRectangle,resizeRectangleSide,collectSnapEdges} from "../lib/strand-rect.js";
+import {isIcicle,icicleBulbs,icicleEnds} from "../lib/icicle.js";
 
 const vec=p=>new T.Vector3(...p);
 const views={"Street trees":[[-6.7,3.4,23],[-6.6,2.4,8.5]],Street:[[12.4,6.8,22.1],[0,2,-2.4]],Front:[[0,3.6,24],[0,2.5,-1]],Driveway:[[23,5.1,5.5],[2,1,-4]],"Back stairs":[[7.25,1.48,-8.68],[.94,.98,-9.42]],Pool:[[13.5,10,-29.5],[0,1,-10]],"Rear elevation":[[.7,2.3,-33],[.4,2.05,-9.8]],Overhead:[[0,35,-3],[0,0,-3]]};
@@ -27,6 +28,7 @@ const mountPoint=(f,p)=>onBuilding(f)?clearWindowTrim(p):p;
 function samples(f,path,slotIndex=0,slotCount=1){
  const pts=path.map(vec);if(pts.length<=1)return pts;
  if(f.shape==="flood")return [vec(lampOrigin(f)).addScaledVector(vec(beamDirection(f)),.09*floodScale(f))];
+ if(isIcicle(f))return icicleBulbs(path,Math.min(f.count,1024),f.icicle,slotIndex,slotCount).map(p=>vec(onBuilding(f)?clearWindowTrim(p):p));
  const dist=[0];for(let i=1;i<pts.length;i++)dist.push(dist[i-1]+pts[i].distanceTo(pts[i-1]));
  const total=dist.at(-1);
  const count=f.shape==="flood"?1:Math.min(f.count,1024);let s=1;
@@ -183,13 +185,15 @@ export function createScene(host,events){
   let k=0;projection=[];const time=now/1000;
   const off=(f)=>state.design?.devices.find(d=>d.id===f.device)?.offPorts?.includes(f.port);
   const sampleColor=(f,i,count,t,playing)=>{
+   // All on: every light at its own colour and full brightness, ignoring the show and switched-off outputs.
+   if(state.allOn)return new T.Color(f.color);
    if(off(f))return new T.Color(0);
    const sampled=state.frameSampler?.(f,i,count,t);
    if(sampled)return new T.Color(sampled[0],sampled[1],sampled[2]);
    return frameColor(f,i,t,playing);
   };
   stage.update(state,(f,i,t,playing)=>sampleColor(f,i,1,t,playing),time);
-  for(const r of runs){const n=r.pts.length;r.pts.forEach((p,i)=>{const col=r.off?new T.Color(0):sampleColor(r.f,i,n,time,state.play);col.toArray(colors,k);k+=3;projection.push({...screen(p),id:r.f.id,c:"#"+col.getHexString()})})}
+  for(const r of runs){const n=r.pts.length;r.pts.forEach((p,i)=>{const col=r.off&&!state.allOn?new T.Color(0):sampleColor(r.f,i,n,time,state.play);col.toArray(colors,k);k+=3;projection.push({...screen(p),id:r.f.id,c:"#"+col.getHexString()})})}
   if(bulbs)bulbs.geometry.attributes.color.needsUpdate=true;
   if(gl){stage.shadows(gl,scene);gl.render(scene,cam);stage.overlay(gl,scene,cam)}else if(ctx){
    ctx.clearRect(0,0,w,h);const faces=[];
@@ -449,7 +453,7 @@ export function createScene(host,events){
   }
   if(sideDrag?.preview){
    const pv=sideDrag.preview, s=screen(vec(sideDrag.curMid||sideDrag.rect.sides[sideDrag.sideIndex].mid));
-   const dim=`${feet(pv.width)} × ${feet(pv.height)}`;
+   const dim=pv.height==null?feet(pv.width):`${feet(pv.width)} × ${feet(pv.height)}`;
    note(s.x,s.y,pv.snappedTo?`${dim} · snapped to ${pv.snappedTo}`:dim);
   }
   if(lineDrag?.moving){
@@ -669,7 +673,9 @@ export function createScene(host,events){
   if((state.mode!=="select"&&state.mode!=="edit")||state.multi?.length>1||!state.sel||!state.design)return null;
   const f=state.design.fixtures.find(x=>x.id===state.sel);
   if(!f||f.shape!=="run"||f.plant||f.locked||!f.visible)return null;
-  const rect=detectRectangle(f.points.map(p=>mountPoint(f,p)),f.normals);
+  const visible=f.points.map(p=>mountPoint(f,p));
+  if(isIcicle(f))return (rect=>rect?{f,rect}:null)(icicleEnds(f,visible));
+  const rect=detectRectangle(visible,f.normals);
   return rect?{f,rect}:null;
  }
  function sideAt(e){
@@ -685,10 +691,12 @@ export function createScene(host,events){
   const {x,y}=local(e);
   cam.updateMatrixWorld();
   ray.setFromCamera({x:2*x/w-1,y:1-2*y/h},cam);
-  const plane=new T.Plane().setFromNormalAndCoplanarPoint(vec(sideDrag.rect.normal),vec(sideDrag.rect.center));
+  const dragged=sideDrag.rect.sides[sideDrag.sideIndex];
+  const plane=new T.Plane().setFromNormalAndCoplanarPoint(vec(dragged.normal||sideDrag.rect.normal),vec(dragged.normal?dragged.mid:sideDrag.rect.center));
   const hitPt=new T.Vector3();
   if(!ray.ray.intersectPlane(plane,hitPt))return;
-  const res=resizeRectangleSide(sideDrag.rect,sideDrag.sideIndex,hitPt.toArray(),{snapEdges:sideDrag.snapEdges,snapTol:e.altKey?0:0.14});
+  const resize=sideDrag.rect.resize||((i,t,o)=>resizeRectangleSide(sideDrag.rect,i,t,o));
+  const res=resize(sideDrag.sideIndex,hitPt.toArray(),{snapEdges:sideDrag.snapEdges,snapTol:e.altKey?0:0.14});
   if(!res)return;
   const s=sideDrag.rect.sides[sideDrag.sideIndex];
   sideDrag.preview=res;
