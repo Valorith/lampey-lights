@@ -1,13 +1,13 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {importPreviewToDesign,serializeLoredit,serializeLss} from "../lib/lor-format";
-import {MOTION_GENERATORS,evaluateSequenceFrame,formatMotionSettings} from "../lib/lor-engine";
+import {MOTION_GENERATORS,bindFixtureToProp,evaluateSequenceFrame,formatMotionSettings,resolveFixtureBindings} from "../lib/lor-engine";
 import {exportFseqV2} from "../lib/lor-serial";
 import {LorPreviewCanvas} from "./lor-preview-canvas";
 import {TimelineCanvas} from "./timeline-canvas";
 import {saveFile} from "./records";
 import {Modal} from "./forms";
-import {I,Tool} from "./ui-kit";
+import {I,Tool,usePref} from "./ui-kit";
 import "../app/show.css";
 
 function fmtClock(cs){
@@ -15,6 +15,29 @@ function fmtClock(cs){
  const m=Math.floor(s/60);
  const rem=(s%60).toFixed(2).padStart(5,"0");
  return `${m}:${rem}`;
+}
+
+// Recursively read files from dragged folders (via webkitGetAsEntry) or plain file drops.
+async function collectDroppedFiles(dataTransfer){
+ const items=Array.from(dataTransfer?.items||[]);
+ const entries=items.map(i=>i.webkitGetAsEntry?.()).filter(Boolean);
+ if(!entries.length)return Array.from(dataTransfer?.files||[]);
+ const out=[];
+ async function walk(entry){
+  if(entry.isFile){
+   const file=await new Promise((res,rej)=>entry.file(res,rej));
+   out.push(file);
+  }else if(entry.isDirectory){
+   const reader=entry.createReader();
+   while(true){
+    const batch=await new Promise((res,rej)=>reader.readEntries(res,rej));
+    if(!batch.length)break;
+    for(const child of batch)await walk(child);
+   }
+  }
+ }
+ for(const entry of entries)await walk(entry);
+ return out;
 }
 
 const TOOLS=[
@@ -31,8 +54,11 @@ const TOOLS=[
  {id:"chase",label:"Chase"}
 ];
 
-export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
+export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenMatrix,toast}){
  const fileInput=useRef(null);
+ const folderInput=useRef(null);
+ const previewDockRef=useRef(null);
+ const showMainRef=useRef(null);
  const [draggingFile,setDraggingFile]=useState(false);
  const [tool,setTool]=useState("on");
  const [intensity,setIntensity]=useState(100);
@@ -46,7 +72,11 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
  const [selectedPropId,setSelectedPropId]=useState("");
  const [selection,setSelection]=useState(null);
  const [hwOpen,setHwOpen]=useState(false);
+ const [apply3dOpen,setApply3dOpen]=useState(false);
  const [sidebarOpen,setSidebarOpen]=useState(true);
+ const [previewH,setPreviewH]=usePref("showPreviewH",300);
+ const [theater,setTheater]=useState(false);
+ const [isFull,setIsFull]=useState(false);
  const [newNet,setNewNet]=useState("Regular");
  const [newProto,setNewProto]=useState("elor");
  const [newBaud,setNewBaud]=useState(500000);
@@ -78,6 +108,18 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
   });
  },[seq,propFilter,propQuery]);
 
+ // Current 3D fixture -> LOR prop binding summary for the Apply to 3D modal.
+ const bindings=useMemo(()=>seq?resolveFixtureBindings(design,seq):new Map(),[design,seq]);
+ const placedFixtures=useMemo(()=>(design?.fixtures||[]).filter(f=>f.points?.length>0),[design]);
+ const matchedPlacedCount=useMemo(()=>placedFixtures.filter(f=>bindings.get(f.id)?.prop).length,[placedFixtures,bindings]);
+
+ // Track fullscreen state for the visualizer dock.
+ useEffect(()=>{
+  const fn=()=>setIsFull(document.fullscreenElement===previewDockRef.current);
+  document.addEventListener("fullscreenchange",fn);
+  return()=>document.removeEventListener("fullscreenchange",fn);
+ },[]);
+
  // Switch active sequence and reset per-sequence UI state.
  function openSequence(fileName){
   setSelection(null);
@@ -89,7 +131,7 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
  // Keyboard shortcuts inside Show workspace (Space play/pause, T tap timing, Delete erase, Ctrl+Z/Y).
  useEffect(()=>{
   const onKey=e=>{
-   if(hwOpen||e.target.closest?.("input,textarea,select,[contenteditable=true]"))return;
+   if(hwOpen||apply3dOpen||e.target.closest?.("input,textarea,select,[contenteditable=true]"))return;
    const mod=e.ctrlKey||e.metaKey, k=e.key.toLowerCase();
    if(mod&&k==="z"){e.preventDefault();if(e.shiftKey)lor.redoSeq();else lor.undoSeq();return}
    if(mod&&k==="y"){e.preventDefault();lor.redoSeq();return}
@@ -102,7 +144,7 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
   };
   window.addEventListener("keydown",onKey);
   return()=>window.removeEventListener("keydown",onKey);
- },[hwOpen,lor,seq,selection,rows,toast]);
+ },[hwOpen,apply3dOpen,lor,seq,selection,rows,toast]);
 
  function buildToolSpec(){
   if(tool==="motion"){
@@ -118,18 +160,66 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
   try{
    const res=await lor.importFiles(fileList);
    if(!res)return;
-   if(res.kind==="zip")toast(`Loaded ${res.show.name} · ${res.count} sequences · ${res.audio} audio tracks`,{kind:"success"});
-   else toast(`Imported ${res.count} sequence${res.count===1?"":"s"}${res.audio?` · ${res.audio} audio`:""}`,{kind:"success"});
+   if(res.kind==="zip"||res.kind==="folder"){
+    toast(`Loaded ${res.show?.name||"show"} · ${res.count} sequences · ${res.audio} audio`,{kind:"success"});
+   }else{
+    toast(`Imported ${res.count} sequence${res.count===1?"":"s"}${res.audio?` · ${res.audio} audio`:""}`,{kind:"success"});
+   }
   }catch(err){
    toast(err?.message||"Could not import LOR file",{kind:"error"});
   }
  }
 
- function handleSyncPreview(){
+ function applyPreviewTo3D({placeIn3D,replaceFixtures,replaceControllers,targetTab}){
   if(!seq?.preview)return;
-  const res=importPreviewToDesign(seq.preview,design);
+  const res=importPreviewToDesign(seq.preview,design,{placeIn3D,replaceFixtures,replaceControllers,groundAt});
   onImportDesign(res.design);
-  toast(`Synced preview: +${res.addedNets} net, +${res.addedDevices} boxes, +${res.addedFixtures} fixtures`,{kind:"success"});
+  setApply3dOpen(false);
+  if(placeIn3D){
+   toast(`Applied ${res.placedFixtures} LOR props to 3D & Matrix (${res.design.devices.length} boxes)`,{kind:"success"});
+   if(targetTab==="Layout")onWatch3D();
+  }else{
+   toast(`Populated Matrix: ${res.design.networks.length} nets · ${res.design.devices.length} boxes · ${res.design.fixtures.length} fixtures`,{kind:"success"});
+   if(targetTab==="Matrix")onOpenMatrix?.();
+  }
+ }
+
+ function bindExistingFixture(fixtureId,propId){
+  const next={
+   ...design,
+   fixtures:design.fixtures.map(f=>f.id===fixtureId?bindFixtureToProp(f,propId):f)
+  };
+  onImportDesign(next);
+ }
+
+ // Vertical splitter drag handler for resizing the visualizer dock.
+ function startResize(e){
+  if(e.button!==0)return;
+  e.preventDefault();
+  setTheater(false);
+  const startY=e.clientY;
+  const startH=previewDockRef.current?.getBoundingClientRect().height||previewH;
+  const maxH=Math.max(260,(showMainRef.current?.clientHeight||700)-130);
+  const onMove=ev=>{
+   const next=Math.max(140,Math.min(maxH,Math.round(startH+(ev.clientY-startY))));
+   setPreviewH(next);
+  };
+  const onUp=()=>{
+   window.removeEventListener("pointermove",onMove);
+   window.removeEventListener("pointerup",onUp);
+   window.removeEventListener("pointercancel",onUp);
+  };
+  window.addEventListener("pointermove",onMove);
+  window.addEventListener("pointerup",onUp);
+  window.addEventListener("pointercancel",onUp);
+ }
+
+ function toggleVisualizerFullscreen(){
+  if(document.fullscreenElement===previewDockRef.current){
+   document.exitFullscreen?.();
+  }else{
+   previewDockRef.current?.requestFullscreen?.().catch(()=>{});
+  }
  }
 
  function handleExportLoredit(){
@@ -187,7 +277,12 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
   ["shutdown","Shutdown",lor.show.sections?.shutdown||[]]
  ].filter(([k,,list])=>k==="musical"||list.length>0):[];
 
- const onDrop=e=>{e.preventDefault();setDraggingFile(false);if(e.dataTransfer?.files?.length)handleFiles(e.dataTransfer.files)};
+ const onDrop=async e=>{
+  e.preventDefault();
+  setDraggingFile(false);
+  const files=await collectDroppedFiles(e.dataTransfer);
+  if(files.length)handleFiles(files);
+ };
 
  return <div
   className={"showShell"+(draggingFile?" dropping":"")}
@@ -200,7 +295,16 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
    type="file"
    hidden
    multiple
-   accept=".zip,.loredit,.lms,.las,.lss,.mp3,.wav,.ogg"
+   accept=".loredit,.lms,.las,.lorprev,.xml,.lss,.mp3,.wav,.ogg,.m4a,.zip"
+   onChange={e=>{if(e.target.files?.length)handleFiles(e.target.files);e.target.value=""}}
+  />
+  <input
+   ref={folderInput}
+   type="file"
+   hidden
+   multiple
+   webkitdirectory=""
+   directory=""
    onChange={e=>{if(e.target.files?.length)handleFiles(e.target.files);e.target.value=""}}
   />
 
@@ -215,9 +319,10 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
    <div className="showDropCard">
     <span className="emptyMark"><I n="music" size={26}/></span>
     <h1>Light-O-Rama Show Studio</h1>
-    <p>Drop an LOR show backup <code>.zip</code>, or load <code>.loredit</code>, <code>.lms</code>, <code>.lss</code>, and <code>.mp3</code> files to preview, edit, and run your show.</p>
+    <p>Drop a show folder, individual <code>.loredit</code> / <code>.lms</code> / <code>.lorprev</code> / <code>.lss</code> / <code>.mp3</code> files, or a <code>.zip</code> backup.</p>
     <div className="showDropActions">
-     <button className="primary" onClick={()=>fileInput.current?.click()}><I n="upload" size={15}/>Load Show Backup (.zip) or Sequences</button>
+     <button className="primary" onClick={()=>fileInput.current?.click()}><I n="upload" size={15}/>Load Files / .zip</button>
+     <button onClick={()=>folderInput.current?.click()}><I n="folder" size={15}/>Load Folder</button>
      <button onClick={()=>setHwOpen(true)}><I n="zap" size={15}/>Hardware Output</button>
     </div>
    </div>
@@ -240,17 +345,18 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
      <button className={"chipBtn"+(lor.playWholeShow?" on":"")} aria-pressed={lor.playWholeShow} onClick={()=>lor.setPlayWholeShow(v=>!v)}>Whole show</button>
     </div>
     <div className="showGroup end">
-     <button onClick={onWatch3D}><I n="layout" size={15}/>Watch in 3D</button>
-     <button onClick={handleSyncPreview}><I n="network" size={15}/>Sync to Patch</button>
+     <button className="primary" onClick={()=>setApply3dOpen(true)}><I n="layout" size={15}/>Apply to 3D &amp; Matrix</button>
+     <button onClick={onWatch3D}>Watch in 3D</button>
      <button className={lor.controlLights?"liveBtn":""} onClick={()=>setHwOpen(true)}>
       <I n="zap" size={15}/><span>{lor.controlLights?`Live (${lor.serialLinks.length})`:lor.serialLinks.length?`RS-485 (${lor.serialLinks.length})`:"Control Lights"}</span>
      </button>
-     <button onClick={()=>fileInput.current?.click()}><I n="upload" size={14}/>Add files</button>
+     <button onClick={()=>fileInput.current?.click()}><I n="upload" size={14}/>Files</button>
+     <button onClick={()=>folderInput.current?.click()}><I n="folder" size={14}/>Folder</button>
     </div>
    </div>
 
    {/* Sequencer Editing Toolbar */}
-   <div className="showTools">
+   {!theater&&<div className="showTools">
     <div className="toolStrip" role="toolbar" aria-label="Sequencer tools">
      {TOOLS.map(t=><button key={t.id} className={"chipBtn"+(tool===t.id?" on":"")} aria-pressed={tool===t.id} onClick={()=>setTool(t.id)}>{t.label}</button>)}
     </div>
@@ -278,7 +384,7 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
      <Tool n="zoomOut" label="Zoom out timeline" action={()=>setPxPerSec(v=>Math.max(12,Math.round(v/1.3)))}/>
      <Tool n="zoomIn" label="Zoom in timeline" action={()=>setPxPerSec(v=>Math.min(260,Math.round(v*1.3)))}/>
     </div>
-   </div>
+   </div>}
 
    {/* Main Split Workspace */}
    <div className={"showBody"+(sidebarOpen?"":" noSide")}>
@@ -306,7 +412,6 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
         </div>;
        })}
       </div>)}
-      {/* Show any loaded sequences not currently in the .lss sections */}
       {lor.sequences.filter(s=>!playlistSections.some(([,,l])=>l.some(x=>x.name.toLowerCase()===s.fileName.toLowerCase()))).length>0&&<div className="playSec">
        <h4>Other sequences</h4>
        {lor.sequences.filter(s=>!playlistSections.some(([,,l])=>l.some(x=>x.name.toLowerCase()===s.fileName.toLowerCase()))).map(s=><div key={s.fileName} className={"playRow"+(s.fileName===seq.fileName?" active":"")}>
@@ -321,50 +426,130 @@ export function ShowStudio({lor,design,onImportDesign,onWatch3D,toast}){
      </div>
     </aside>}
 
-    <div className="showMain">
-     {/* Docked Live 2D LOR Preview + Filter Strip */}
-     <div className="previewDock">
+    <div ref={showMainRef} className="showMain">
+     {/* Resizable / Expandable Live 2D LOR Preview */}
+     <div
+      ref={previewDockRef}
+      className={"previewDock"+(theater?" theater":"")}
+      style={theater?undefined:{height:previewH+"px"}}
+     >
       <LorPreviewCanvas seq={seq} frameRef={lor.frameRef} frameTick={lor.frameTick} selectedPropId={selectedPropId} onSelectProp={setSelectedPropId}/>
       <div className="previewOverlay">
        <span className="chip">{seq.preview?.name||"Preview"} · {seq.preview?.props?.length||0} props</span>
        {seq.audioName&&<span className="chip">{lor.audioBlobs.has(seq.audioName.toLowerCase())?"♪ "+seq.audioName:"Missing audio: "+seq.audioName}</span>}
       </div>
-     </div>
-
-     {/* Prop Filter Bar */}
-     <div className="propFilterBar">
-      <label className="search">
-       <I n="search" size={14}/>
-       <input placeholder="Filter props or unit ID…" value={propQuery} onChange={e=>setPropQuery(e.target.value)}/>
-      </label>
-      <div className="filterChips">
-       <button className={"chipBtn"+(propFilter==="all"?" on":"")} onClick={()=>setPropFilter("all")}>All ({seq.preview?.props?.length||0})</button>
-       <button className={"chipBtn"+(propFilter==="rgb"?" on":"")} onClick={()=>setPropFilter("rgb")}>RGB / Pixels</button>
-       {networkNames.map(n=><button key={n} className={"chipBtn"+(propFilter===n?" on":"")} onClick={()=>setPropFilter(n)}>{n}</button>)}
+      <div className="previewControls">
+       <button className={"chipBtn"+(!theater&&previewH<=340?" on":"")} onClick={()=>{setTheater(false);setPreviewH(280)}}>Split</button>
+       <button className={"chipBtn"+(!theater&&previewH>340?" on":"")} onClick={()=>{setTheater(false);setPreviewH(Math.max(460,Math.round((showMainRef.current?.clientHeight||720)*0.62)))}}>Large</button>
+       <button className={"chipBtn"+(theater?" on":"")} onClick={()=>setTheater(v=>!v)}>{theater?"Show Timeline":"Theater"}</button>
+       <Tool n={isFull?"shrink":"expand"} label={isFull?"Exit fullscreen":"Fullscreen visualizer"} action={toggleVisualizerFullscreen}/>
       </div>
      </div>
 
-     {/* Virtualized High-DPI Canvas Timeline */}
-     <TimelineCanvas
-      key={seq.fileName}
-      seq={seq}
-      rows={rows}
-      timingGrid={activeGrid}
-      pxPerSec={pxPerSec}
-      currentCs={lor.currentCs}
-      waveform={lor.waveform}
-      selectedPropId={selectedPropId}
-      selection={selection}
-      activeTool={tool}
-      onSelectProp={setSelectedPropId}
-      onSelectionChange={setSelection}
-      onScrub={lor.scrub}
-      onApplyEdit={box=>lor.applyEditBox(rows,box,buildToolSpec())}
-      onZoom={factor=>setPxPerSec(v=>Math.max(12,Math.min(260,Math.round(v*factor))))}
-     />
+     {/* Draggable Splitter Handle */}
+     {!theater&&<div
+      className="previewResizer"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize visualizer height"
+      onPointerDown={startResize}
+      onDoubleClick={()=>setPreviewH(h=>h>380?280:Math.max(460,Math.round((showMainRef.current?.clientHeight||720)*0.62)))}
+     ><i/></div>}
+
+     {!theater&&<>
+      {/* Prop Filter Bar */}
+      <div className="propFilterBar">
+       <label className="search">
+        <I n="search" size={14}/>
+        <input placeholder="Filter props or unit ID…" value={propQuery} onChange={e=>setPropQuery(e.target.value)}/>
+       </label>
+       <div className="filterChips">
+        <button className={"chipBtn"+(propFilter==="all"?" on":"")} onClick={()=>setPropFilter("all")}>All ({seq.preview?.props?.length||0})</button>
+        <button className={"chipBtn"+(propFilter==="rgb"?" on":"")} onClick={()=>setPropFilter("rgb")}>RGB / Pixels</button>
+        {networkNames.map(n=><button key={n} className={"chipBtn"+(propFilter===n?" on":"")} onClick={()=>setPropFilter(n)}>{n}</button>)}
+       </div>
+      </div>
+
+      {/* Virtualized High-DPI Canvas Timeline */}
+      <TimelineCanvas
+       key={seq.fileName}
+       seq={seq}
+       rows={rows}
+       timingGrid={activeGrid}
+       pxPerSec={pxPerSec}
+       currentCs={lor.currentCs}
+       waveform={lor.waveform}
+       selectedPropId={selectedPropId}
+       selection={selection}
+       activeTool={tool}
+       onSelectProp={setSelectedPropId}
+       onSelectionChange={setSelection}
+       onScrub={lor.scrub}
+       onApplyEdit={box=>lor.applyEditBox(rows,box,buildToolSpec())}
+       onZoom={factor=>setPxPerSec(v=>Math.max(12,Math.min(260,Math.round(v*factor))))}
+      />
+     </>}
     </div>
    </div>
   </>}
+
+  {/* Apply Loaded Show Preview to 3D Scene & Channel Matrix Modal */}
+  {apply3dOpen&&seq&&<Modal title="Apply Show Preview to 3D Scene & Matrix" close={()=>setApply3dOpen(false)} className="wide">
+   <div className="apply3dPanel">
+    <div className="hwBanner">
+     <div>
+      <strong>{seq.preview?.name||"LOR Preview"} ({seq.preview?.props?.length||0} props)</strong>
+      <small>{matchedPlacedCount} of {placedFixtures.length} placed 3D fixtures currently linked to this show.</small>
+     </div>
+    </div>
+
+    <div className="apply3dGrid">
+     <div className="apply3dCard">
+      <strong>Replace 3D &amp; Matrix with LOR show</strong>
+      <small>Replaces sample boxes &amp; fixtures with the exact LOR networks, controllers, output labels, and projected 3D props.</small>
+      <button className="primary" onClick={()=>applyPreviewTo3D({placeIn3D:true,replaceFixtures:true,replaceControllers:true,targetTab:"Layout"})}><I n="sparkles" size={14}/>Apply Full Show to 3D</button>
+     </div>
+     <div className="apply3dCard">
+      <strong>Merge missing LOR props into 3D</strong>
+      <small>Keeps your existing 3D fixtures &amp; controllers, and projects any remaining LOR props onto the front house &amp; yard.</small>
+      <button onClick={()=>applyPreviewTo3D({placeIn3D:true,replaceFixtures:false,replaceControllers:false,targetTab:"Layout"})}><I n="layout" size={14}/>Merge into 3D &amp; Watch</button>
+     </div>
+     <div className="apply3dCard">
+      <strong>Populate Channel Matrix only</strong>
+      <small>Builds all LOR networks, controllers, ports, pixel strands, and channel labels in the Matrix without changing 3D placement.</small>
+      <div className="apply3dBtns">
+       <button onClick={()=>applyPreviewTo3D({placeIn3D:false,replaceFixtures:true,replaceControllers:true,targetTab:"Matrix"})}><I n="matrix" size={14}/>Replace Matrix</button>
+       <button onClick={()=>applyPreviewTo3D({placeIn3D:false,replaceFixtures:false,replaceControllers:false,targetTab:"Matrix"})}>Merge Matrix</button>
+      </div>
+     </div>
+    </div>
+
+    {placedFixtures.length>0&&<div className="bindSection">
+     <div className="bindHead">
+      <strong>Link existing 3D fixtures ({matchedPlacedCount}/{placedFixtures.length})</strong>
+      <small>Map any placed 3D strand, tree, arch, or flood directly to an LOR prop.</small>
+     </div>
+     <div className="bindList">
+      {placedFixtures.map(f=>{
+       const b=bindings.get(f.id);
+       return <div key={f.id} className="bindRow">
+        <span className="lamp" style={{"--c":f.color}}/>
+        <div className="bindName"><strong>{f.name}</strong><small>{f.zone} · {f.shape}</small></div>
+        <select
+         aria-label={"LOR prop for "+f.name}
+         value={b?.prop?.id||""}
+         onChange={e=>bindExistingFixture(f.id,e.target.value)}
+        >
+         <option value="">Unlinked</option>
+         {(seq.preview?.props||[]).map(p=><option key={p.id} value={p.id}>{p.name} ({p.channels?.[0]?.network||"LOR"} {p.channels?.[0]?.unit||""})</option>)}
+        </select>
+        {b?.source&&<span className="chip">{b.source}</span>}
+       </div>;
+      })}
+     </div>
+    </div>}
+   </div>
+  </Modal>}
 
   {/* Hardware Output Modal (Web Serial RS-485 LOR Regular + Enhanced ELOR) */}
   {hwOpen&&<Modal title="Light-O-Rama Hardware Output" close={()=>setHwOpen(false)} className="wide">

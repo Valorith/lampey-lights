@@ -266,13 +266,13 @@ export function useLorShow(projectId,onFramePaint){
   if(controlLights)serialRef.current?.allOff(unitsByNetwork);
  },[scrub,controlLights,unitsByNetwork]);
 
- // Import a full LOR .zip backup OR individual .loredit/.lms/.las/.lss/.mp3 files.
+ // Import a full LOR .zip backup, an uncompressed folder, OR individual .loredit/.lms/.las/.lorprev/.lss/.mp3 files.
  const importFiles=useCallback(async fileList=>{
   const files=Array.from(fileList||[]);
   if(!files.length)return null;
   const key=projectId||"default";
   const zipFile=files.find(f=>f.name.toLowerCase().endsWith(".zip"));
-  if(zipFile){
+  if(zipFile&&files.length===1){
    setBusy({label:"Unpacking "+zipFile.name,progress:5});
    try{
     const buf=await zipFile.arrayBuffer();
@@ -283,7 +283,7 @@ export function useLorShow(projectId,onFramePaint){
     setSequences(loaded.sequences);
     setAudioBlobs(loaded.audioBlobs);
     const first=loaded.show.sections?.musical?.[0]?.name||loaded.sequences[0]?.fileName||"";
-    setActiveFile(first);
+    selectFile(first);
     setDirtyFiles(new Set());
     setBusy({label:"Saving to local browser storage…",progress:95});
     await saveWorkspaceShow(key,loaded).catch(()=>{});
@@ -292,40 +292,70 @@ export function useLorShow(projectId,onFramePaint){
     setBusy(null);
    }
   }
-  // Individual files (.loredit / .lms / .las / .lss / .mp3 / .wav).
-  setBusy({label:"Importing LOR files…",progress:20});
+  // Individual files or an uncompressed show folder (may also include a .zip alongside loose files).
+  setBusy({label:"Scanning LOR files…",progress:5});
   try{
    let nextShow=show;
    const nextSeqs=[...sequences];
    const nextAudio=new Map(audioBlobs);
-   let addedSeq=0, addedAudio=0, lastSeqName="";
+   let addedSeq=0, addedAudio=0, lastSeqName="", loadedLss=false;
+   const seqFiles=[], audioFiles=[], lssFiles=[], zipFiles=[];
    for(const f of files){
     const lower=f.name.toLowerCase();
-    if(lower.endsWith(".lss")){
-     nextShow=parseLss(await f.text(),f.name);
-    }else if(lower.endsWith(".loredit")||lower.endsWith(".lms")||lower.endsWith(".las")){
-     const parsed=parseLoredit(await f.text(),f.name);
-     const idx=nextSeqs.findIndex(s=>s.fileName.toLowerCase()===parsed.fileName.toLowerCase());
-     if(idx>=0)nextSeqs[idx]=parsed;else nextSeqs.push(parsed);
-     addedSeq++;lastSeqName=parsed.fileName;
-    }else if(/\.(mp3|wav|ogg|m4a)$/.test(lower)){
-     const bytes=new Uint8Array(await f.arrayBuffer());
-     const mime=lower.endsWith(".wav")?"audio/wav":lower.endsWith(".ogg")?"audio/ogg":"audio/mpeg";
-     nextAudio.set(basename(f.name).toLowerCase(),{name:basename(f.name),bytes,mime});
-     addedAudio++;
+    if(lower.endsWith(".zip"))zipFiles.push(f);
+    else if(lower.endsWith(".lss"))lssFiles.push(f);
+    else if(lower.endsWith(".loredit")||lower.endsWith(".lms")||lower.endsWith(".las")||lower.endsWith(".lorprev")||lower==="lorpreviews.xml")seqFiles.push(f);
+    else if(/\.(mp3|wav|ogg|m4a)$/.test(lower))audioFiles.push(f);
+   }
+   for(const zf of zipFiles){
+    setBusy({label:"Unpacking "+zf.name,progress:15});
+    const loaded=await loadLorZip(await zf.arrayBuffer(),zf.name);
+    if(loaded.show){nextShow=loaded.show;loadedLss=true}
+    for(const s of loaded.sequences){
+     const idx=nextSeqs.findIndex(x=>x.fileName.toLowerCase()===s.fileName.toLowerCase());
+     if(idx>=0)nextSeqs[idx]=s;else nextSeqs.push(s);
+     addedSeq++;lastSeqName=s.fileName;
     }
+    for(const [k,v] of loaded.audioBlobs){nextAudio.set(k,v);addedAudio++}
+   }
+   for(const lf of lssFiles){
+    nextShow=parseLss(await lf.text(),lf.name);
+    loadedLss=true;
+   }
+   for(let i=0;i<seqFiles.length;i++){
+    const f=seqFiles[i];
+    setBusy({label:`Parsing ${f.name} (${i+1}/${seqFiles.length})`,progress:Math.round(15+((i+1)/Math.max(1,seqFiles.length))*65)});
+    const parsed=parseLoredit(await f.text(),f.name);
+    const idx=nextSeqs.findIndex(s=>s.fileName.toLowerCase()===parsed.fileName.toLowerCase());
+    if(idx>=0)nextSeqs[idx]=parsed;else nextSeqs.push(parsed);
+    addedSeq++;lastSeqName=parsed.fileName;
+   }
+   for(let i=0;i<audioFiles.length;i++){
+    const f=audioFiles[i];
+    setBusy({label:`Loading audio ${f.name} (${i+1}/${audioFiles.length})`,progress:Math.round(80+((i+1)/Math.max(1,audioFiles.length))*15)});
+    const lower=f.name.toLowerCase();
+    const bytes=new Uint8Array(await f.arrayBuffer());
+    const mime=lower.endsWith(".wav")?"audio/wav":lower.endsWith(".ogg")?"audio/ogg":"audio/mpeg";
+    nextAudio.set(basename(f.name).toLowerCase(),{name:basename(f.name),bytes,mime});
+    addedAudio++;
+   }
+   if(!addedSeq&&!addedAudio&&!loadedLss){
+    throw new Error("No Light-O-Rama files found (.loredit, .lms, .las, .lorprev, .lss, .mp3, or .zip).");
    }
    if(!nextShow&&nextSeqs.length){
     nextShow={name:"Imported Show",fileName:"Show.lss",format:"s6",sections:{startup:[],background:[],musical:nextSeqs.map(s=>({path:s.fileName,name:s.fileName})),animation:[],shutdown:[]}};
    }
    setShow(nextShow);setSequences(nextSeqs);setAudioBlobs(nextAudio);
-   if(lastSeqName)setActiveFile(lastSeqName);
+   const preferred=loadedLss&&nextShow?.sections?.musical?.[0]?.name
+    ?nextSeqs.find(s=>s.fileName.toLowerCase()===nextShow.sections.musical[0].name.toLowerCase())?.fileName
+    :null;
+   if(preferred||lastSeqName)selectFile(preferred||lastSeqName);
    if(nextShow)await saveWorkspaceShow(key,{show:nextShow,sequences:nextSeqs,audioBlobs:nextAudio}).catch(()=>{});
-   return {kind:"files",count:addedSeq,audio:addedAudio};
+   return {kind:loadedLss?"folder":"files",show:nextShow,count:addedSeq,audio:addedAudio};
   }finally{
    setBusy(null);
   }
- },[projectId,show,sequences,audioBlobs]);
+ },[projectId,show,sequences,audioBlobs,selectFile]);
 
  // Mutate active sequence with Undo/Redo + IndexedDB persistence.
  const commitSequence=useCallback(updater=>{

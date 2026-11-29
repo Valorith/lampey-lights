@@ -2,6 +2,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {fixtures,isSerial,protocols} from "../lib/show";
 import {circuitSpan} from "../lib/patch";
 import {applyPatch,channelRange,fillLabels,labelOutput,locationSuggestions,matrixGroups,outputLabel,planPatch,planSwap,portLoad} from "../lib/matrix";
+import {importPreviewToDesign} from "../lib/lor-format";
 import {I,Empty,usePref} from "./ui-kit";
 import {Modal} from "./forms";
 import {matrixDocument} from "../lib/matrix-print";
@@ -198,13 +199,14 @@ function FixturePicker({design,group,n,place,close}){
  </Modal>;
 }
 
-export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,notify}){
+export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,notify,lor}){
  const [query,setQuery]=useState(""),[filter,setFilter]=useState("All");
  const [density,setDensity]=usePref("matrix.density","detailed"),[bin,setBin]=usePref("matrix.bin",true),[shut,setShut]=usePref("matrix.binShut",{});
  const [colPage,setColPage]=useState(0);
  const [picked,pick]=useState(""),[drag,setDrag]=useState(null),[aim,setAim]=useState("");
  const [landed,setLanded]=useState([]),[picker,setPicker]=useState(null),[focus,setFocus]=useState(null),[editing,setEditing]=useState("");
- const [cursor,setCursor]=useState(""),[menu,setMenu]=useState(null);
+ const [cursor,setCursor]=useState(""),[menu,setMenu]=useState(null),[lorDlg,setLorDlg]=useState(false);
+ const lorFileRef=useRef(null);
  const rootRef=useRef(null),mainRef=useRef(null),binRef=useRef(null),ghostRef=useRef(null),searchRef=useRef(null),crossRef=useRef(null);
  const flight=useRef([]),pointer=useRef({row:"",col:0,fx:""}),refocus=useRef(false);
  const [engine]=useState(createDragEngine);
@@ -592,6 +594,27 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
   <span><strong>{f.name}</strong><small>{boxOf(f.device)?where(f):f.zone+" · "+fixtures[f.type]}</small></span>
   {faults.has(f.id)&&<I n="alert" size={14}/>}
  </button>;
+ function populateFromPreview(preview,{replaceControllers}){
+  if(!preview)return;
+  const res=importPreviewToDesign(preview,design,{placeIn3D:false,replaceFixtures:replaceControllers,replaceControllers});
+  change(res.design);
+  setLorDlg(false);
+  notify(`Populated matrix: ${res.design.devices.length} boxes · ${res.design.fixtures.length} fixtures`,false,true);
+ }
+
+ async function importLorFilesToMatrix(fileList){
+  try{
+   const res=await lor?.importFiles(fileList);
+   if(!res)return;
+   const loadedSeq=res.show?null:null;
+   setLorDlg(true);
+   notify(`Loaded ${res.count} LOR file${res.count===1?"":"s"} — choose Replace or Merge to populate the matrix`,false,false);
+   return loadedSeq;
+  }catch(err){
+   notify(err?.message||"Could not import LOR file",true,false);
+  }
+ }
+
  const shownLoose=loose.filter(binHit),shownPatched=patched.filter(binHit);
  const pickerGroup=picker&&boxOf(picker.id);
  const section=(id,title,list,shown,empty)=><section className={"mxSection"+(shut[id]?" shut":"")}>
@@ -630,10 +653,12 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
       <button type="button" aria-pressed={density!=="compact"} aria-label="Detailed cells" data-tip="Detailed" data-tip-pos="down" onClick={()=>setDensity("detailed")}><I n="zoomIn" size={15}/></button></div>
      {fill.count>0&&<button type="button" className="mxFill" data-tip="Name unlabeled outputs after their fixtures" data-tip-pos="down" onClick={()=>{change(fill.show);notify("Labeled "+fill.count+(fill.count===1?" output":" outputs"),false,true)}}><I n="pin" size={15}/>Fill labels</button>}
      <button type="button" className={"tool mxBinToggle"+(bin?" on":"")} aria-pressed={bin} aria-label="Fixture list" data-tip={bin?"Hide fixtures":"Show fixtures"} data-tip-pos="down" onClick={()=>setBin(b=>!b)}><I n="sidebar" size={16}/></button>
+     {lor&&<button type="button" className="mxLor" data-tip="Populate matrix from LOR show file" data-tip-pos="down" onClick={()=>lor.activeSeq?setLorDlg(true):lorFileRef.current?.click()}><I n="music" size={15}/>Import LOR</button>}
      <button type="button" className="mxExport" disabled={!groups.length} data-tip="Printable wiring sheets" data-tip-pos="down" onClick={exportSheet}><I n="printer" size={15}/>Export</button>
      <button type="button" className="mxAdd" data-tip="Configure a new controller" data-tip-pos="down-end" onClick={addBox}><I n="plus" size={15}/>Add box</button>
     </div>
    </header>
+   <input ref={lorFileRef} type="file" hidden multiple accept=".loredit,.lms,.las,.lorprev,.xml,.lss,.zip" onChange={e=>{if(e.target.files?.length)importLorFilesToMatrix(e.target.files);e.target.value=""}}/>
 
    {pages>1&&<nav className="mxPages" aria-label="Output columns">{Array.from({length:pages},(_,p)=>{
     const a=p*pageCols+1,b=Math.min((p+1)*pageCols,maxPorts),busy=groups.some(g=>range(a,b).some(n=>g.outputs.has(n)));
@@ -674,5 +699,28 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
   {menu&&<Menu menu={menu} close={closeMenu}/>}
   {editing&&<datalist id="mx-locations">{locationSuggestions(design,(boxOf(parseKey(editing)[0])?.outputs.get(parseKey(editing)[1])||[]).flatMap(f=>[f.name,f.zone])).map(t=><option key={t} value={t}/>)}</datalist>}
   {pickerGroup&&<FixturePicker design={design} group={pickerGroup} n={picker.n} place={place} close={()=>setPicker(null)}/>}
+  {lorDlg&&lor?.activeSeq&&<Modal title="Populate Matrix from LOR Show" close={()=>setLorDlg(false)}>
+   <div className="apply3dPanel">
+    <div className="hwBanner">
+     <div>
+      <strong>{lor.activeSeq.preview?.name||lor.activeSeq.name}</strong>
+      <small>{lor.activeSeq.preview?.props?.length||0} props from {lor.activeSeq.fileName}</small>
+     </div>
+    </div>
+    <div className="apply3dCard">
+     <strong>Replace Matrix with LOR controllers &amp; channels</strong>
+     <small>Replaces current networks, boxes, and fixtures with the exact LOR networks, Pixie/AC/Flood boxes, pixel strands, and output labels.</small>
+     <button type="button" className="primary" onClick={()=>populateFromPreview(lor.activeSeq.preview,{replaceControllers:true})}><I n="matrix" size={14}/>Replace Matrix</button>
+    </div>
+    <div className="apply3dCard">
+     <strong>Merge LOR show into current Matrix</strong>
+     <small>Keeps your existing boxes and fixtures, adding any missing LOR networks, boxes, and outputs.</small>
+     <div className="apply3dBtns">
+      <button type="button" onClick={()=>populateFromPreview(lor.activeSeq.preview,{replaceControllers:false})}><I n="plus" size={14}/>Merge into Matrix</button>
+      <button type="button" onClick={()=>lorFileRef.current?.click()}><I n="upload" size={14}/>Choose other LOR file…</button>
+     </div>
+    </div>
+   </div>
+  </Modal>}
  </div>;
 }

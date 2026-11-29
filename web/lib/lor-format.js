@@ -639,10 +639,33 @@ function parseLegacyLms(xml,fileName){
  };
 }
 
+export function parseLorPrev(xmlText,fileName="Preview.lorprev"){
+ const xml=String(xmlText||"");
+ if(!xml.includes("<PreviewClass"))throw new Error("Not a Light-O-Rama preview XML file.");
+ const preview=parsePreviewSection(xml);
+ return {
+  id:preview.id||uuid(),
+  fileName:basename(fileName),
+  name:preview.name||basename(fileName).replace(/\.(lorprev|xml)$/i,""),
+  format:"lorprev",
+  appVersion:"6.3",
+  author:"",
+  musicFilename:"",
+  audioName:"",
+  totalCentiseconds:6000,
+  preview,
+  timingGrids:[{name:"Fixed 0.05s",kind:"fixed",spacingCs:5,marks:[]}],
+  seqProps:new Map()
+ };
+}
+
 export function parseLoredit(xmlText,fileName="Sequence.loredit"){
  const xml=String(xmlText||"");
  const seqOpen=xml.indexOf("<sequence");
- if(seqOpen<0)throw new Error("Not a Light-O-Rama sequence XML file.");
+ if(seqOpen<0){
+  if(xml.includes("<PreviewClass"))return parseLorPrev(xml,fileName);
+  throw new Error("Not a Light-O-Rama sequence or preview XML file.");
+ }
  const seqEnd=xml.indexOf(">",seqOpen);
  const root=parseAttrs(xml.slice(seqOpen+9,seqEnd));
  // Detect legacy S4 .lms/.las (has <channels> at top level, no <PreviewClass>).
@@ -757,7 +780,7 @@ export async function loadLorZip(arrayBuffer,zipName="LOR Show.zip",onProgress){
   const base=basename(path);
   if(lower.endsWith(".lss")&&!show){
    show=parseLss(decoder.decode(bytes),base);
-  }else if(lower.endsWith(".loredit")||lower.endsWith(".lms")||lower.endsWith(".las")){
+  }else if(lower.endsWith(".loredit")||lower.endsWith(".lms")||lower.endsWith(".las")||lower.endsWith(".lorprev")){
    loreditEntries.push({path,base,bytes});
   }else if(/\.(mp3|wav|ogg|m4a)$/.test(lower)){
    const mime=lower.endsWith(".wav")?"audio/wav":lower.endsWith(".ogg")?"audio/ogg":"audio/mpeg";
@@ -782,14 +805,116 @@ export async function loadLorZip(arrayBuffer,zipName="LOR Show.zip",onProgress){
  return {show,sequences,audioBlobs};
 }
 
-// ---------- Import LOR Preview into Lampey Lights Design ----------
-// Non-destructively adds missing LOR networks, controllers (auto-detecting CTB16PC/CF50D/Pixie),
-// and unplaced fixtures so they immediately bind to the 3D scene & Patch/Matrix views.
-export function importPreviewToDesign(preview,design){
- const networks=[...design.networks];
- const devices=[...design.devices];
- const fixtures=[...design.fixtures];
+// Project a 2D LOR preview prop into 3D property coordinates (front yard & house elevation).
+// Uses known Lampey house bounds (x: -10..+10m, lawn y: ~-1.25m, roof y: ~+7.5m, porch fascia z: +1.95m).
+function projectPropTo3D(prop,bounds,groundAt){
+ const spanX=Math.max(0.2,bounds.maxX-bounds.minX);
+ const spanY=Math.max(0.2,bounds.maxY-bounds.minY);
+ const round3=n=>Number(n.toFixed(3));
+ // Map LOR normalized X -> front property span [-10.2m, +10.2m], Y -> [-1.2m, +7.6m].
+ const mapX=nx=>round3(((nx-bounds.minX)/spanX-0.5)*20.4);
+ const mapY=ny=>round3(-1.2+((ny-bounds.minY)/spanY)*8.8);
+ const sn=(prop.shapeName||"").toLowerCase();
+ const isFlood=prop.bulbShape==="Flood"||(prop.stringType==="DumbRGB"&&prop.maxChannels===5);
+ const isTree=sn.includes("tree");
+ const isArch=sn.includes("arch");
+ const isWindow=sn.includes("window");
+
+ // Determine representative 2D anchor.
+ const anchor2D=prop.shapeBox?[prop.shapeBox.ox,prop.shapeBox.oy]:prop.points?.[0]||[0,0];
+ const ax=mapX(anchor2D[0]), ay=mapY(anchor2D[1]);
+ const isGround=isTree||isArch||isFlood||anchor2D[1]<bounds.minY+spanY*0.24||/bush|arch|flood|sign|stake|yard|driveway/i.test(prop.name);
+ // Keep front-yard props on the lawn (z=4.4..6.2m) and house-elevation props cleanly in front of the porch fascia (z=2.25m).
+ const zYard=isArch?6.2:isFlood?5.6:isTree?4.8:4.1;
+ const seatY=(x,z)=>{
+  const g=groundAt?.(x,z);
+  return round3(Number.isFinite(g)?g:-1.22);
+ };
+
+ if(isFlood){
+  const y=seatY(ax,zYard);
+  return {shape:"flood",points:[[ax,y,zYard]],normal:[0,1,0],yaw:0,pitch:24,spread:48,reach:14,size:1.8};
+ }
+ if(isTree){
+  const h=prop.shapeBox?Math.max(1.2,Math.min(6.5,prop.shapeBox.sy*2*8.8/spanY)):2.6;
+  const y=seatY(ax,zYard);
+  return {shape:"tree",points:[[ax,y,zYard]],normal:[0,1,0],yaw:0,size:round3(h)};
+ }
+ if(isArch){
+  const w=prop.shapeBox?Math.max(0.55,Math.min(3.5,prop.shapeBox.sx*20.4/spanX)):1.1;
+  const y=seatY(ax,zYard);
+  return {shape:"arch",points:[[ax,y,zYard]],normal:[0,1,0],yaw:0,size:round3(w)};
+ }
+ if(prop.shapeBox&&(isWindow||!prop.points?.length)){
+  const {ox,oy,sx,sy}=prop.shapeBox;
+  const z=isGround?zYard:2.25;
+  const x0=mapX(ox-sx), x1=mapX(ox+sx);
+  let y0=mapY(oy-sy), y1=mapY(oy+sy);
+  if(isGround){const g=seatY(ax,z);const h=Math.max(0.4,y1-y0);y0=round3(g+0.15);y1=round3(g+0.15+h)}
+  return {shape:"run",points:[[x0,y0,z],[x1,y0,z],[x1,y1,z],[x0,y1,z],[x0,y0,z]]};
+ }
+ if(prop.points?.length>=2){
+  const z=isGround?zYard:2.25;
+  // Subsample cleanly if polyline exceeds schema 160-point limit.
+  const src=prop.points;
+  const step=src.length>150?Math.ceil(src.length/150):1;
+  const pts=[];
+  let minPy=Infinity;
+  for(let i=0;i<src.length;i+=step){
+   const px=mapX(src[i][0]), py=mapY(src[i][1]);
+   if(py<minPy)minPy=py;
+   pts.push([px,py,z]);
+  }
+  if(step>1){
+   const last=src.at(-1);
+   pts.push([mapX(last[0]),mapY(last[1]),z]);
+  }
+  if(isGround){
+   const g=seatY(ax,z);
+   const shift=g+0.12-minPy;
+   for(const p of pts)p[1]=round3(p[1]+shift);
+  }
+  // Ensure at least 2 distinct points for schema validation.
+  if(pts.length<2||Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1])<0.02){
+   return {shape:"wreath",points:[[ax,isGround?seatY(ax,zYard)+0.35:ay,z]],normal:[0,0,1],yaw:0,size:0.75};
+  }
+  return {shape:"run",points:pts};
+ }
+ // Single point traditional bulb / ornament.
+ const z=isGround?zYard:2.25;
+ return {shape:"wreath",points:[[ax,isGround?seatY(ax,z)+0.4:ay,z]],normal:[0,0,1],yaw:0,size:0.65};
+}
+
+// Compute 2D bounding box across all props in an LOR preview.
+function previewBounds(preview){
+ let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+ for(const p of preview?.props||[]){
+  if(p.shapeBox){
+   minX=Math.min(minX,p.shapeBox.ox-p.shapeBox.sx);
+   maxX=Math.max(maxX,p.shapeBox.ox+p.shapeBox.sx);
+   minY=Math.min(minY,p.shapeBox.oy-p.shapeBox.sy);
+   maxY=Math.max(maxY,p.shapeBox.oy+p.shapeBox.sy);
+  }
+  for(const [x,y] of p.points||[]){
+   minX=Math.min(minX,x);maxX=Math.max(maxX,x);
+   minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+  }
+ }
+ if(!Number.isFinite(minX))return {minX:-1,maxX:1,minY:-0.5,maxY:1};
+ return {minX,maxX,minY,maxY};
+}
+
+// Apply an LOR preview to a Lampey Lights design (networks, controllers, Matrix labels, and optional 3D placement):
+// - `placeIn3D`: when true, projects each imported LOR prop onto the 3D house & yard so it's immediately visible.
+// - `replaceFixtures`: when true, replaces existing fixtures with the LOR preview layout.
+// - `replaceControllers`: when true, replaces networks & controllers with the exact LOR show hardware (clean Matrix).
+// - `groundAt`: optional (x, z) -> y terrain lookup from the loaded 3D property.
+export function importPreviewToDesign(preview,design,{placeIn3D=false,replaceFixtures=false,replaceControllers=false,groundAt=null}={}){
+ const networks=replaceControllers?[]:[...design.networks];
+ const devices=replaceControllers?[]:[...design.devices];
+ const fixtures=replaceFixtures||replaceControllers?[]:[...design.fixtures];
  const netByName=new Map(networks.map(n=>[n.name.toLowerCase(),n]));
+ const bounds=previewBounds(preview);
 
  // Collect all units per network from preview props.
  const unitMeta=new Map(); // "netLower|UNIT" -> {network, unit, maxCh, isPixel, isFlood, props:[]}
@@ -809,7 +934,7 @@ export function importPreviewToDesign(preview,design){
  // Ensure networks exist (mark networks with pixel units as ELOR 500k, traditional-only as LOR 115.2k).
  const netHasPixels=new Set();
  for(const m of unitMeta.values())if(m.isPixel)netHasPixels.add(m.network.toLowerCase());
- let addedNets=0, addedDevices=0, addedFixtures=0;
+ let addedNets=0, addedDevices=0, addedFixtures=0, placedFixtures=0;
 
  for(const m of unitMeta.values()){
   const lk=m.network.toLowerCase();
@@ -833,6 +958,7 @@ export function importPreviewToDesign(preview,design){
 
  // Group pixel units per network into contiguous runs of 2/4/8/16.
  const pixelUnitsByNet=new Map();
+ const nonPixelUnits=[];
  for(const m of unitMeta.values()){
   const key=m.network.toLowerCase()+"|"+m.unit;
   if(existingUnitKey.has(key))continue;
@@ -840,13 +966,18 @@ export function importPreviewToDesign(preview,design){
    const arr=pixelUnitsByNet.get(m.network.toLowerCase())||[];
    arr.push(m);pixelUnitsByNet.set(m.network.toLowerCase(),arr);
   }else{
-   const n=netByName.get(m.network.toLowerCase());
-   const model=m.isFlood?"cf50":m.maxCh<=8?"ac8":"ac16";
-   const name=m.isFlood?`Flood ${m.unit}`:`LOR Box ${m.unit}`;
-   const d={...defaultDevice(n.id),id:uuid(),name,model,unit:m.unit,notes:`Imported from ${preview.name}`};
-   devices.push(d);addedDevices++;
-   existingUnitKey.set(key,{device:d,port:1});
+   nonPixelUnits.push(m);
   }
+ }
+ nonPixelUnits.sort((a,b)=>a.network.localeCompare(b.network)||parseInt(a.unit,16)-parseInt(b.unit,16));
+ for(const m of nonPixelUnits){
+  const key=m.network.toLowerCase()+"|"+m.unit;
+  const n=netByName.get(m.network.toLowerCase());
+  const model=m.isFlood?"cf50":m.maxCh<=8?"ac8":"ac16";
+  const name=m.isFlood?`Flood ${m.unit}`:`LOR Box ${m.unit}`;
+  const d={...defaultDevice(n.id),id:uuid(),name,model,unit:m.unit,labels:{},notes:`Imported from ${preview.name}`};
+  devices.push(d);addedDevices++;
+  existingUnitKey.set(key,{device:d,port:1});
  }
 
  for(const [netLower,list] of pixelUnitsByNet){
@@ -859,58 +990,144 @@ export function importPreviewToDesign(preview,design){
    const runLen=j-i;
    const ports=runLen<=2?2:runLen<=4?4:runLen<=8?8:16;
    const first=list[i];
-   const d={...defaultDevice(n.id),id:uuid(),name:`Pixie${ports} (${first.unit}–${list[j-1].unit})`,model:"pixie"+ports,unit:first.unit,pixelLimit:170,notes:`Imported from ${preview.name}`};
+   const d={...defaultDevice(n.id),id:uuid(),name:`Pixie${ports} (${first.unit}–${list[j-1].unit})`,model:"pixie"+ports,unit:first.unit,pixelLimit:170,labels:{},notes:`Imported from ${preview.name}`};
    devices.push(d);addedDevices++;
    for(let k=0;k<runLen;k++)existingUnitKey.set(netLower+"|"+list[i+k].unit,{device:d,port:k+1});
    i=j;
   }
  }
 
- // Match existing fixtures by (network, unit, startCh) or add new unplaced fixtures (up to schema 300 cap).
- const existingAddrs=new Set();
- for(const f of fixtures){
+ // Helper to label a controller's physical output in the Matrix if not yet labeled.
+ function setBoxLabel(device,port,label){
+  const key=String(port);
+  if(!device.labels)device.labels={};
+  if(!device.labels[key]&&label)device.labels[key]=String(label).trim().slice(0,48);
+ }
+
+ // Index existing fixtures by (network, unit, startCh) and by LOR prop ID.
+ const existingByAddr=new Map();
+ const existingByPropId=new Map();
+ for(let idx=0;idx<fixtures.length;idx++){
+  const f=fixtures[idx];
+  const pm=f.notes?.match(/LOR prop ([^\s,;]+)/i);
+  if(pm)existingByPropId.set(pm[1],idx);
   const d=devices.find(x=>x.id===f.device);
   const n=d&&networks.find(x=>x.id===d.net);
   if(!d||!n||!isSerial(n))continue;
   const isPx=profile(d)?.kind==="pixel";
   const uid=hex(parseInt(d.unit,16)+(isPx?f.port-1:0));
   const ch=isPx?(f.offset-1)*3+1:f.port;
-  existingAddrs.add(`${n.name.toLowerCase()}|${uid}|${ch}`);
+  existingByAddr.set(`${n.name.toLowerCase()}|${uid}|${ch}`,idx);
  }
 
  for(const p of preview.props||[]){
-  if(fixtures.length>=300)break;
   const firstRow=p.channels?.[0];
   if(!firstRow||firstRow.deviceType!=="LOR")continue;
-  // Skip CF50D strobe helper props (channels 4 & 5); the RGB flood already represents the fixture.
-  if(p.maxChannels===5&&p.stringType==="Traditional"&&firstRow.startCh>=4)continue;
+  // Skip CF50D strobe helper props (channels 4 & 5); label ch 4/5 on the flood box instead.
+  if(p.maxChannels===5&&p.stringType==="Traditional"&&firstRow.startCh>=4){
+   const slot=existingUnitKey.get(`${firstRow.network.toLowerCase()}|${firstRow.unit}`);
+   if(slot)setBoxLabel(slot.device,firstRow.startCh,p.name);
+   continue;
+  }
+
+  // Multi-unit RGB pixel prop (e.g. Pixle Tree spanning Units 05–0C): create one fixture per Pixie port
+  // so every port in the Channel Matrix is accurately populated and stays within the 170-pixel/port limit!
+  if(p.stringType==="RGB"&&p.channels.length>1){
+   const baseGeom=placeIn3D?projectPropTo3D(p,bounds,groundAt):null;
+   const strandCount=p.channels.length;
+   for(let si=0;si<strandCount;si++){
+    if(fixtures.length>=300)break;
+    const row=p.channels[si];
+    const addrKey=`${row.network.toLowerCase()}|${row.unit}|${row.startCh}`;
+    const slot=existingUnitKey.get(`${row.network.toLowerCase()}|${row.unit}`);
+    if(!slot)continue;
+    const strandPx=Math.max(1,Math.floor((row.endCh-row.startCh+1)/3));
+    const strandName=`${p.name} · S${si+1}`.slice(0,160);
+    setBoxLabel(slot.device,slot.port,strandName);
+    if(existingByAddr.has(addrKey)){
+     const eIdx=existingByAddr.get(addrKey);
+     if(placeIn3D&&!fixtures[eIdx].points?.length&&baseGeom){
+      const [cx,cy,cz]=baseGeom.points[0], h=baseGeom.size||2.8, r=h*0.32;
+      const ang=(si/strandCount)*Math.PI*2;
+      fixtures[eIdx]={...fixtures[eIdx],shape:"run",mount:"",points:[[Number((cx+Math.cos(ang)*r).toFixed(3)),cy,Number((cz+Math.sin(ang)*r).toFixed(3))],[cx,Number((cy+h).toFixed(3)),cz]]};
+      placedFixtures++;
+     }
+     continue;
+    }
+    let geom={shape:"run",points:[]};
+    if(placeIn3D&&baseGeom){
+     const [cx,cy,cz]=baseGeom.points[0], h=baseGeom.size||2.8, r=h*0.32;
+     const ang=(si/strandCount)*Math.PI*2;
+     geom={shape:"run",points:[[Number((cx+Math.cos(ang)*r).toFixed(3)),cy,Number((cz+Math.sin(ang)*r).toFixed(3))],[cx,Number((cy+h).toFixed(3)),cz]]};
+    }
+    const fx={
+     ...defaultFixture(),
+     id:uuid(),
+     name:strandName,
+     zone:row.network,
+     type:"pixel",
+     mount:"",
+     color:p.defaultColor,
+     count:strandPx,
+     device:slot.device.id,
+     port:slot.port,
+     offset:Math.floor((row.startCh-1)/3)+1,
+     reference:`${row.network} ${row.unit} Ch ${row.startCh}`,
+     state:"Planned",
+     notes:`Part of ${p.name}`,
+     ...geom
+    };
+    fixtures.push(fx);
+    existingByAddr.set(addrKey,fixtures.length-1);
+    addedFixtures++;
+    if(placeIn3D)placedFixtures++;
+   }
+   continue;
+  }
+
   const addrKey=`${firstRow.network.toLowerCase()}|${firstRow.unit}|${firstRow.startCh}`;
-  if(existingAddrs.has(addrKey))continue;
+  const existingIdx=existingByPropId.get(p.id)??existingByAddr.get(addrKey);
+  if(existingIdx!==undefined){
+   if(placeIn3D&&!fixtures[existingIdx].points?.length){
+    const geom=projectPropTo3D(p,bounds,groundAt);
+    fixtures[existingIdx]={...fixtures[existingIdx],...geom,mount:""};
+    placedFixtures++;
+   }
+   continue;
+  }
+  if(fixtures.length>=300)break;
   const slot=existingUnitKey.get(`${firstRow.network.toLowerCase()}|${firstRow.unit}`);
   if(!slot)continue;
   const isPx=p.stringType==="RGB";
   const isFlood=p.stringType==="DumbRGB"&&p.maxChannels===5;
+  const outPort=isPx?slot.port:firstRow.startCh;
+  setBoxLabel(slot.device,outPort,p.name);
+  const geom=placeIn3D
+   ?projectPropTo3D(p,bounds,groundAt)
+   :{shape:isFlood?"flood":/tree/i.test(p.name)?"tree":/arch/i.test(p.name)?"arch":/wreath/i.test(p.name)?"wreath":/star/i.test(p.name)?"star":"run",points:[]};
   const fx={
    ...defaultFixture(),
    id:uuid(),
    name:p.name.slice(0,160),
    zone:firstRow.network,
    type:isPx?"pixel":isFlood?"rgb":"ac",
-   shape:isFlood?"flood":/tree/i.test(p.name)?"tree":/arch/i.test(p.name)?"arch":/wreath/i.test(p.name)?"wreath":/star/i.test(p.name)?"star":"run",
    mount:"",
-   points:[],
    color:p.defaultColor,
    count:isPx?Math.min(2048,p.pixelCount):isFlood?1:50,
    device:slot.device.id,
-   port:isPx?slot.port:firstRow.startCh,
+   port:outPort,
    offset:isPx?Math.floor((firstRow.startCh-1)/3)+1:1,
    reference:`${firstRow.network} ${firstRow.unit} Ch ${firstRow.startCh}`,
    state:"Planned",
-   notes:`LOR prop ${p.id}`
+   notes:`LOR prop ${p.id}`,
+   ...geom
   };
   fixtures.push(fx);
-  existingAddrs.add(addrKey);
+  existingByAddr.set(addrKey,fixtures.length-1);
+  existingByPropId.set(p.id,fixtures.length-1);
   addedFixtures++;
+  if(placeIn3D)placedFixtures++;
  }
- return {design:{...design,networks,devices,fixtures},addedNets,addedDevices,addedFixtures};
+ const cables=replaceFixtures||replaceControllers?(design.cables||[]).filter(c=>!c.from?.startsWith("f/")&&!c.to?.startsWith("f/")&&(!replaceControllers||(!c.from?.startsWith("d/")&&!c.to?.startsWith("d/")))):(design.cables||[]);
+ return {design:{...design,networks,devices,fixtures,cables},addedNets,addedDevices,addedFixtures,placedFixtures};
 }

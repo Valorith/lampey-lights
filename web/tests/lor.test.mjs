@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
  argbToRgb,rgbToArgb,parseChannelGrid,
- parseLss,serializeLss,parseLoredit,serializeLoredit,importPreviewToDesign
+ parseLss,serializeLss,parseLoredit,parseLorPrev,serializeLoredit,importPreviewToDesign
 } from "../lib/lor-format.js";
 import {
  evaluateSequenceFrame,applyChannelTool,applyChaseTool,formatMotionSettings,
- propGridDimensions,gridToPixelIndex
+ propGridDimensions,gridToPixelIndex,bindFixtureToProp,resolveFixtureBindings
 } from "../lib/lor-engine.js";
+import {review} from "../lib/patch.js";
 import {
  LOR_HEARTBEAT,lorIntensityByte,encodeLorRegularFrame,encodeElorUnitPacket,exportFseqV2
 } from "../lib/lor-serial.js";
@@ -154,15 +155,30 @@ test("Timeline edit tools split overlapping effects and support chase & motion e
  assert.ok(evaluateSequenceFrame(chased,610).channels.get("aux a|01|3")>200);
 });
 
-test("LOR Preview imports into a schema-valid Lampey Lights design",()=>{
+test("LOR Preview imports into a schema-valid Lampey Lights design, 3D scene, and Channel Matrix",()=>{
  const seq=parseLoredit(SAMPLE_LOREDIT,"Sample.loredit");
- const res=importPreviewToDesign(seq.preview,showSchema.parse(sample()));
+ // Standalone .lorprev parsing works identically.
+ const pvOnly=parseLorPrev(SAMPLE_LOREDIT.slice(SAMPLE_LOREDIT.indexOf("<PreviewClass"),SAMPLE_LOREDIT.indexOf("</PreviewClass>")+15),"House.lorprev");
+ assert.equal(pvOnly.preview.props.length,4);
+
+ // Full 3D + Matrix replace populates networks, controllers, output labels, split multi-unit strands, and 3D coordinates with 0 errors.
+ const res=importPreviewToDesign(seq.preview,showSchema.parse(sample()),{placeIn3D:true,replaceFixtures:true,replaceControllers:true,groundAt:()=>-1.2});
  const valid=showSchema.parse(res.design);
- assert.ok(res.addedNets>=1);
- assert.ok(res.addedDevices>=2);
- assert.ok(res.addedFixtures>=3);
+ assert.equal(review(valid).filter(n=>n.level==="error").length,0);
  assert.ok(valid.networks.some(n=>n.name==="Aux A"));
  assert.ok(valid.devices.some(d=>d.model==="cf50"&&d.unit==="40"));
+ // Multi-unit Pixel Tree (Units 05-06) splits across 2 Pixie ports with labels and 3D points!
+ const treeBox=valid.devices.find(d=>d.unit==="05");
+ assert.equal(treeBox.model,"pixie2");
+ assert.ok(treeBox.labels["1"]&&treeBox.labels["2"]);
+ assert.ok(valid.fixtures.every(f=>f.points.length>0));
+
+ // Manual binding overrides auto-match priority.
+ const f0=valid.fixtures[0];
+ const rebound=bindFixtureToProp(f0,"prop-flood");
+ const map=resolveFixtureBindings({...valid,fixtures:[rebound]},seq);
+ assert.equal(map.get(f0.id).prop.id,"prop-flood");
+ assert.equal(map.get(f0.id).source,"linked");
 });
 
 test("LOR Regular, Enhanced LOR (ELOR), and FSEQ v2 protocol encoders match wire spec",()=>{

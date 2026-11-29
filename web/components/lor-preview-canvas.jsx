@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useMemo,useRef} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 import {gridToPixelIndex,propGridDimensions} from "../lib/lor-engine";
 
 // Build 2D normalized preview points {x, y, px} (LOR space: x in [-1,1], y in [-1,1] upward)
@@ -30,6 +30,20 @@ function propPreviewPoints(prop){
     const t=i/(n-1);
     const a=Math.PI*(1-t);
     pts.push(place(Math.cos(a)*sx,(Math.sin(a)*2-1)*sy,Math.min(prop.pixelCount-1,i)));
+   }
+   return pts;
+  }
+  if(sn.includes("window")){
+   // 4-sided perimeter outline for Window Frame props.
+   const perSide=8;
+   const corners=[[-sx,-sy],[sx,-sy],[sx,sy],[-sx,sy],[-sx,-sy]];
+   const pts=[];
+   for(let s=0;s<4;s++){
+    const [x0,y0]=corners[s],[x1,y1]=corners[s+1];
+    for(let k=0;k<perSide;k++){
+     const t=k/perSide;
+     pts.push(place(x0+(x1-x0)*t,y0+(y1-y0)*t,0));
+    }
    }
    return pts;
   }
@@ -69,6 +83,15 @@ function propPreviewPoints(prop){
 
 export function LorPreviewCanvas({seq,frameRef,frameTick,selectedPropId,onSelectProp}){
  const canvasRef=useRef(null);
+ const [sizeTick,setSizeTick]=useState(0);
+
+ useEffect(()=>{
+  const canvas=canvasRef.current;
+  if(!canvas||typeof ResizeObserver==="undefined")return;
+  const ro=new ResizeObserver(()=>setSizeTick(v=>v+1));
+  ro.observe(canvas);
+  return()=>ro.disconnect();
+ },[]);
 
  const layout=useMemo(()=>{
   const props=seq?.preview?.props||[];
@@ -194,7 +217,7 @@ export function LorPreviewCanvas({seq,frameRef,frameTick,selectedPropId,onSelect
     ctx.fillText(prop.name,lx+7,ly+13.5);
    }
   }
- },[layout,frameRef,frameTick,selectedPropId,seq]);
+ },[layout,frameRef,frameTick,sizeTick,selectedPropId,seq]);
 
  function handleClick(e){
   const rect=canvasRef.current?.getBoundingClientRect();

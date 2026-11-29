@@ -518,27 +518,31 @@ export function evaluateSequenceFrame(seq,tCs){
 }
 
 // ---------- Lampey Lights 3D Scene Binder ----------
-// Creates a fast sampler `(fixture, bulbIndex, bulbCount, time) -> [r, g, b]` (0..1)
-// mapping Lampey Lights fixtures to the active evaluated LOR frame.
-export function createSceneFrameSampler(design,seq,frameRef){
+// Set or clear an explicit `LOR prop <id>` binding inside fixture.notes.
+export function bindFixtureToProp(fixture,propId){
+ const cleaned=String(fixture.notes||"").replace(/\s*LOR prop [^\s,;]+\s*/gi," ").trim();
+ const notes=propId?(cleaned?cleaned+" ":"")+"LOR prop "+propId:cleaned;
+ return {...fixture,notes:notes.slice(0,800)};
+}
+
+// Compute LOR binding metadata for every fixture in `design` against `seq`.
+export function resolveFixtureBindings(design,seq){
  const devById=new Map((design?.devices||[]).map(d=>[d.id,d]));
  const netById=new Map((design?.networks||[]).map(n=>[n.id,n]));
  const propById=new Map((seq?.preview?.props||[]).map(p=>[p.id,p]));
  const propByName=new Map((seq?.preview?.props||[]).map(p=>[p.name.toLowerCase(),p]));
- // Map "net|UNIT|ch" -> prop for exact address matches.
  const propByAddr=new Map();
  for(const p of seq?.preview?.props||[]){
   for(const row of p.channels||[]){
    propByAddr.set(`${row.network.toLowerCase()}|${row.unit}|${row.startCh}`,p);
   }
  }
-
- // Precompute binding for each fixture id.
  const bindings=new Map();
  for(const f of design?.fixtures||[]){
   const d=devById.get(f.device);
   const n=d&&netById.get(d.net);
   let matchedProp=null;
+  let source="";
   let addr=null;
   if(d&&n&&isSerial(n)){
    const m=profile(d);
@@ -547,17 +551,31 @@ export function createSceneFrameSampler(design,seq,frameRef){
    const startCh=px?px.channel:m?.kind==="dc"&&f.type==="rgb"?(f.port-1)*3+1:f.port;
    const netKey=n.name.toLowerCase();
    addr={netKey,unit:uid,startCh,isPixel:isPixel(f),isFlood:f.shape==="flood"||m?.kind==="flood",isRgb:f.type==="rgb"};
-   matchedProp=propByAddr.get(`${netKey}|${uid}|${startCh}`)||null;
   }
-  if(!matchedProp&&f.notes){
-   const m=f.notes.match(/LOR prop ([a-f0-9-]{8,})/i);
-   if(m)matchedProp=propById.get(m[1])||null;
+  // Priority 1: explicit binding saved on the fixture.
+  if(f.notes){
+   const m=f.notes.match(/LOR prop ([^\s,;]+)/i);
+   if(m&&propById.has(m[1])){matchedProp=propById.get(m[1]);source="linked"}
   }
+  // Priority 2: exact (network, unit, channel) address match.
+  if(!matchedProp&&addr){
+   const hit=propByAddr.get(`${addr.netKey}|${addr.unit}|${addr.startCh}`);
+   if(hit){matchedProp=hit;source="address"}
+  }
+  // Priority 3: case-insensitive name match.
   if(!matchedProp){
-   matchedProp=propByName.get(f.name.toLowerCase())||null;
+   const hit=propByName.get(f.name.toLowerCase());
+   if(hit){matchedProp=hit;source="name"}
   }
-  bindings.set(f.id,{addr,prop:matchedProp,baseRgb:hexToRgb01(f.color)});
+  bindings.set(f.id,{addr,prop:matchedProp,source,baseRgb:hexToRgb01(f.color)});
  }
+ return bindings;
+}
+
+// Creates a fast sampler `(fixture, bulbIndex, bulbCount, time) -> [r, g, b]` (0..1)
+// mapping Lampey Lights fixtures to the active evaluated LOR frame.
+export function createSceneFrameSampler(design,seq,frameRef){
+ const bindings=resolveFixtureBindings(design,seq);
 
  return function sampleFixture(f,i,bulbCount,time){
   const frame=frameRef.current;
@@ -565,8 +583,9 @@ export function createSceneFrameSampler(design,seq,frameRef){
   const b=bindings.get(f.id);
   if(!b)return null;
 
-  // Prefer prop RGB buffer when matched directly (handles multi-unit props like Pixle Tree seamlessly).
-  if(b.prop){
+  // Prefer exact channel address lookup for per-port/partial pixel strands (e.g. split multi-unit tree strands
+  // or shared-port arches), and prop RGB buffer for whole-prop/name-linked fixtures.
+  if(b.prop&&!(b.addr?.isPixel&&f.count<b.prop.pixelCount)){
    const buf=frame.propRgb.get(b.prop.id);
    if(buf&&buf.length>=3){
     const count=b.prop.pixelCount;
