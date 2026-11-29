@@ -1,8 +1,9 @@
 "use client";
 import {useCallback,useEffect,useState} from "react";
+import {authEnabled,googleClientId} from "../lib/auth-config.js";
+import {allowed} from "../lib/permissions.js";
 
-// The signed-in person and what their role allows. Before sign-in is configured, everyone edits.
-const open={authEnabled:false,googleClientId:"",user:null,role:"editor",permissions:["design:read","show:read","design:write","show:write"],tokenRoles:[]};
+const viewer={authEnabled:authEnabled(),googleClientId,user:null,role:"viewer",permissions:allowed("viewer"),tokenRoles:[]};
 
 export async function authCall(path,{method="GET",body}={}){
  const res=await fetch(path,{method,cache:"no-store",headers:body?{"Content-Type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined});
@@ -12,8 +13,8 @@ export async function authCall(path,{method="GET",body}={}){
 }
 
 export function useAuth(){
- const [state,setState]=useState({...open,loading:true});
- const refresh=useCallback(()=>authCall("/api/auth").then(d=>setState({...open,...d,loading:false})).catch(()=>setState(s=>({...s,loading:false}))),[]);
+ const [state,setState]=useState({...viewer,loading:true});
+ const refresh=useCallback(()=>authCall("/api/auth").then(d=>setState({...viewer,...d,loading:false})).catch(()=>setState({...viewer,loading:false})),[]);
  useEffect(()=>{refresh()},[refresh]);
  const signIn=useCallback(async credential=>{await authCall("/api/auth",{method:"POST",body:{credential}});await refresh()},[refresh]);
  const signOut=useCallback(async()=>{await authCall("/api/auth",{method:"DELETE"});window.google?.accounts?.id?.disableAutoSelect?.();await refresh()},[refresh]);

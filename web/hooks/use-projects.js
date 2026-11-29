@@ -8,13 +8,17 @@ export function useProjects({readOnly=false,onBlocked}={}){
  const [view,render]=useState(0),[list,setList]=useState([]),[message,setMessage]=useState("Opening…");
  const current=useRef(null),records=useRef(new Map()),sequence=useRef(0),past=useRef([]),future=useRef([]),active=useRef(true);
  const lastEdit=useRef(null),gate=useRef({readOnly,onBlocked});
- useEffect(()=>{gate.current={readOnly,onBlocked}},[readOnly,onBlocked]);
+ useEffect(()=>{
+  const becameEditable=gate.current.readOnly&&!readOnly;
+  gate.current={readOnly,onBlocked};
+  if(becameEditable)for(const record of records.current.values())if(record.dirty&&!record.conflict)schedule(record);
+ },[readOnly,onBlocked]);
  const bump=()=>{if(active.current)render(v=>v+1)};
  function persist(r){try{const data=read();data[r.id]={id:r.id,revision:r.revision,design:r.design,dirty:r.dirty,conflict:r.conflict};localStorage.setItem(key,JSON.stringify(data));return true}catch{return false}}
  function refresh(){return remote("").then(rows=>{if(active.current)setList(rows)}).catch(()=>{})}
  function select(r){lastEdit.current=null;if(!r.design.plants||!r.design.cables)r.design=showSchema.parse(r.design);current.current=r;records.current.set(r.id,r);past.current=[];future.current=[];try{localStorage.setItem(key+".last",r.id)}catch{}setMessage(r.conflict?"Save a copy to keep edits":r.dirty?"Saved on device":"Saved");bump();if(r.dirty&&!r.conflict)schedule(r)}
  function schedule(r){clearTimeout(r.timer);r.timer=setTimeout(()=>flush(r),850)}
- async function flush(r){if(!r||!r.dirty||r.busy||r.conflict)return; r.busy=true;const design=r.design;
+ async function flush(r){if(gate.current.readOnly||!r||!r.dirty||r.busy||r.conflict)return; r.busy=true;const design=r.design;
   if(current.current===r&&active.current)setMessage("Saving…");
   try{const result=await remote("",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:r.id,revision:r.revision,design})});
    r.revision=result.revision;r.dirty=r.design!==design;persist(r);if(current.current===r&&active.current)setMessage(r.dirty?"Saving…":"Saved");if(r.dirty)schedule(r);else refresh()
