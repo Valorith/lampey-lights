@@ -136,7 +136,15 @@ kbd{font:500 10.5px/1 var(--font-mono);color:var(--muted);background:#ffffff0f;b
 .search:focus-within{border-color:var(--amber);box-shadow:0 0 0 3px #ffc46b24;color:var(--amber)}
 .search input{border:0;padding:8px 0;background:none;width:100%;font-size:13px;box-shadow:none}
 .search .clear{min-height:0;padding:3px;border-radius:50%;color:var(--muted)}
-.library>.search{margin:10px 0 8px}
+.library>.search{margin:10px 0 6px}
+.visBar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;padding:2px;margin:0 0 6px;border-radius:9px;background:#ffffff08;border:1px solid var(--line)}
+.visBar button{min-height:26px;padding:0 6px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:11.5px;font-weight:600;gap:5px}
+.visBar button:hover{color:var(--text);background:#ffffff0c}
+.visBar button.on{background:var(--ink-4);color:var(--amber);box-shadow:inset 0 0 0 1px var(--line-2)}
+.visBar b{font:600 10px var(--font-mono);padding:1px 5px;border-radius:99px;background:var(--amber-wash);color:var(--amber)}
+.visQuick{display:flex;gap:5px;flex-wrap:wrap;margin:0 0 6px}
+.visQuick button{flex:1 1 auto;min-height:26px;padding:2px 8px;font-size:11.5px;border-radius:8px;background:#ffffff08;color:var(--muted)}
+.visQuick button:hover{background:#ffffff14;color:var(--text)}
 .groupList{overflow-y:auto;flex:1;margin:0 -12px;padding:0 12px 12px}
 .group{padding:4px 0}
 .group summary{display:flex;align-items:center;gap:6px;list-style:none;color:var(--faint);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:7px 4px;border-radius:6px;position:sticky;top:0;background:var(--ink-1);z-index:2}
@@ -218,7 +226,7 @@ kbd{font:500 10.5px/1 var(--font-mono);color:var(--muted);background:#ffffff0f;b
 .dock button{background:transparent;border-color:transparent;min-height:36px;border-radius:9px}
 .dock button:hover{background:#ffffff14}
 .dock .tool{width:36px;height:36px}
-.dock .tool.on{background:var(--amber-wash);color:var(--amber)}
+.dock .tool.on,.dock button.on{background:var(--amber-wash);color:var(--amber)}
 .dock button.primary{background:linear-gradient(#ffd286,#ffb955)}
 .dock.busy{border-color:#ffc46b59;box-shadow:0 8px 28px #0006,0 0 0 4px #ffc46b14}
 .modeText{display:flex;align-items:center;gap:9px;padding:0 10px 0 8px;font-size:13px;font-weight:500}

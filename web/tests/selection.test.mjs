@@ -138,3 +138,26 @@ test("sliding bead projection, parallel cable bundling, route tidying, and cable
  assert.equal(dataCableKind({model:"edge"},{protocol:"sacn"}),"differential");
  assert.equal(dataCableKind({model:"pixie16"},{protocol:"elor"}),"lor");
 });
+
+test("devices support visible flag and duplicating strands or ground-seated trees preserves geometry",()=>{
+ const design=showSchema.parse(sample());
+ assert.equal(design.devices[0].visible,true);
+ const hidden={...design,devices:[{...design.devices[0],visible:false}]};
+ assert.equal(showSchema.parse(hidden).devices[0].visible,false);
+
+ // Duplicating a multi-point strand keeps its exact shape offset cleanly.
+ const strand=design.fixtures.find(f=>f.shape==="run"&&f.points.length>1);
+ const sClip=copyRows(design,[strand.id]);
+ const sPasted=pasteRows(design,sClip,{offset:[1.2,0,0],makeId});
+ const sCopy=sPasted.design.fixtures.find(f=>f.id===sPasted.ids[0]);
+ assert.equal(sCopy.points.length,strand.points.length);
+ assert.ok(Math.abs(sCopy.points[0][0]-(strand.points[0][0]+1.2))<1e-6);
+
+ // Pasting a tree re-seats onto the terrain callback even if the target point is elevated.
+ const [tree]=design.plants;
+ const tClip=copyRows(design,[tree.id]);
+ const tPasted=pasteRows(design,tClip,{to:[tree.point[0]+2,5.5,tree.point[2]],ground:p=>[p[0],-1.2,p[2]],makeId});
+ const tCopy=tPasted.design.plants.find(p=>p.id===tPasted.ids[0]);
+ assert.deepEqual(tCopy.point,[tree.point[0]+2,-1.2,tree.point[2]]);
+ assert.ok(showSchema.parse(tPasted.design));
+});

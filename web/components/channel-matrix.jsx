@@ -1,10 +1,11 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
-import {fixtures,isSerial,protocols} from "../lib/show";
+import {doubleID,fixtures,hex,isSerial,protocols} from "../lib/show";
 import {circuitSpan} from "../lib/patch";
 import {applyPatch,channelRange,fillLabels,labelOutput,locationSuggestions,matrixGroups,outputLabel,planPatch,planSwap,portLoad} from "../lib/matrix";
 import {importPreviewToDesign} from "../lib/lor-format";
 import {I,Empty,usePref} from "./ui-kit";
 import {Modal} from "./forms";
+import {saveFile} from "./records";
 import {matrixDocument} from "../lib/matrix-print";
 import "../app/matrix.css";
 
@@ -205,8 +206,8 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
  const [colPage,setColPage]=useState(0);
  const [picked,pick]=useState(""),[drag,setDrag]=useState(null),[aim,setAim]=useState("");
  const [landed,setLanded]=useState([]),[picker,setPicker]=useState(null),[focus,setFocus]=useState(null),[editing,setEditing]=useState("");
- const [cursor,setCursor]=useState(""),[menu,setMenu]=useState(null),[lorDlg,setLorDlg]=useState(false);
- const lorFileRef=useRef(null), lorFolderRef=useRef(null);
+ const [cursor,setCursor]=useState(""),[menu,setMenu]=useState(null),[lorDlg,setLorDlg]=useState(false),[exportHtml,setExportHtml]=useState("");
+ const lorFileRef=useRef(null), lorFolderRef=useRef(null), printFrameRef=useRef(null), liveCountRef=useRef(null);
  useEffect(()=>{if(lorFolderRef.current){lorFolderRef.current.webkitdirectory=true;lorFolderRef.current.directory=true}},[]);
  const rootRef=useRef(null),mainRef=useRef(null),binRef=useRef(null),ghostRef=useRef(null),searchRef=useRef(null),crossRef=useRef(null);
  const flight=useRef([]),pointer=useRef({row:"",col:0,fx:""}),refocus=useRef(false);
@@ -407,7 +408,7 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
  // Esc cancels, / finds, Delete unpatches the selected fixture.
  const keysRef=useRef(null);
  useLayoutEffect(()=>{keysRef.current=e=>{
-  if(e.key==="Escape"){if(engine.dragging())engine.cancel();else{pick("");setPicker(null);setEditing("");setMenu(null)}return}
+  if(e.key==="Escape"){if(engine.dragging())engine.cancel();else{pick("");setPicker(null);setEditing("");setMenu(null);setExportHtml("")}return}
   if(typing(e.target)||e.ctrlKey||e.metaKey||e.altKey||document.querySelector("dialog[open]"))return;
   if(e.key==="/"){e.preventDefault();searchRef.current?.focus();return}
   if((e.key==="Delete"||e.key==="Backspace")&&active&&!e.target.closest?.("[data-port]")){e.preventDefault();unpatch(active)}
@@ -486,16 +487,153 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
    {icon:"settings",label:"Box settings",run:()=>editBox(g.box)}
   ]});
  }
- // Open the printable build sheet in its own tab; fall back to printing from a hidden frame.
+ // Live channel illumination: update active cells directly via DOM variables so 40 fps playback causes zero grid re-renders.
+ useEffect(()=>{
+  const root=rootRef.current;
+  if(!root)return;
+  const cells=root.querySelectorAll(".mxCell[data-port]");
+  const frame=lor?.activeSeq?lor.frameRef?.current:null;
+  if(!frame||!frame.channels||!frame.channels.size){
+   for(const el of cells){
+    if(el.classList.contains("mxLive")){
+     el.classList.remove("mxLive");
+     el.style.removeProperty("--live-color");
+     el.style.removeProperty("--live-bg");
+     el.style.removeProperty("--live-bg2");
+     el.style.removeProperty("--live-ring");
+     el.style.removeProperty("--live-chip");
+     el.style.removeProperty("--live-chip2");
+     el.style.removeProperty("--live-glow");
+     el.style.removeProperty("--live-op");
+    }
+   }
+   if(liveCountRef.current)liveCountRef.current.textContent="0 active";
+   return;
+  }
+  // Pre-aggregate active pixel channels per (network|unitHex) once per frame for O(1) cell lookup.
+  const unitStats=new Map();
+  for(const [key,val] of frame.channels){
+   if(val<=2)continue;
+   const p=key.lastIndexOf("|");
+   if(p<0)continue;
+   const nu=key.slice(0,p), ch=Number(key.slice(p+1));
+   let s=unitStats.get(nu);
+   if(!s){s={r:0,g:0,b:0,nr:0,ng:0,nb:0,max:0};unitStats.set(nu,s)}
+   const mod=(ch-1)%3;
+   if(mod===0){s.r+=val;s.nr++}else if(mod===1){s.g+=val;s.ng++}else{s.b+=val;s.nb++}
+   if(val>s.max)s.max=val;
+  }
+  const groupMap=new Map(groups.map(g=>[g.box.id,g]));
+  const netMap=new Map(design.networks.map(n=>[n.id,n]));
+  const floodCols=["#ff5555","#4be388","#5c9eff","#ffffff","#ffffff"];
+  let litCount=0;
+  for(const el of cells){
+   const [boxId,n]=parseKey(el.dataset.port);
+   const span=Number(el.dataset.span||1);
+   const g=groupMap.get(boxId);
+   const net=g&&netMap.get(g.box.net);
+   let level=0, color="";
+   if(g&&net&&isSerial(net)){
+    const netKey=net.name.toLowerCase();
+    const baseUnit=parseInt(g.box.unit,16);
+    if(Number.isFinite(baseUnit)){
+     if(g.model.kind==="pixel"){
+      const step=doubleID(g.box)?2:1;
+      const u0=hex(baseUnit+(n-1)*step);
+      const s0=unitStats.get(`${netKey}|${u0}`);
+      const s1=step===2?unitStats.get(`${netKey}|${hex(baseUnit+(n-1)*step+1)}`):null;
+      const max=Math.max(s0?.max||0,s1?.max||0);
+      if(max>2){
+       const sr=(s0?.r||0)+(s1?.r||0), sg=(s0?.g||0)+(s1?.g||0), sb=(s0?.b||0)+(s1?.b||0);
+       const denom=Math.max((s0?.nr||0)+(s1?.nr||0),(s0?.ng||0)+(s1?.ng||0),(s0?.nb||0)+(s1?.nb||0),1);
+       const ar=sr/denom, ag=sg/denom, ab=sb/denom;
+       const peak=Math.max(ar,ag,ab,1);
+       const boost=255/peak;
+       color=`rgb(${Math.min(255,Math.round(ar*boost))},${Math.min(255,Math.round(ag*boost))},${Math.min(255,Math.round(ab*boost))})`;
+       level=Math.min(1,Math.max(0.22,max/255));
+      }
+     }else{
+      const prefix=`${netKey}|${hex(baseUnit)}|`;
+      const rows=g.outputs.get(n)||[];
+      if(span>=3){
+       const r=frame.channels.get(prefix+n)||0;
+       const gr=frame.channels.get(prefix+(n+1))||0;
+       const b=frame.channels.get(prefix+(n+2))||0;
+       const peak=Math.max(r,gr,b);
+       if(peak>2){
+        const boost=255/peak;
+        color=`rgb(${Math.min(255,Math.round(r*boost))},${Math.min(255,Math.round(gr*boost))},${Math.min(255,Math.round(b*boost))})`;
+        level=Math.min(1,Math.max(0.22,peak/255));
+       }
+      }else{
+       let peak=0;
+       for(let c=n;c<n+span;c++){
+        const v=frame.channels.get(prefix+c)||0;
+        if(v>peak)peak=v;
+       }
+       if(peak>2){
+        color=rows[0]?.color||(g.model.kind==="flood"?floodCols[n-1]||"#ffffff":"#ffc46b");
+        level=Math.min(1,Math.max(0.22,peak/255));
+       }
+      }
+     }
+    }
+   }
+   if(level>0){
+    litCount++;
+    el.classList.add("mxLive");
+    el.style.setProperty("--live-color",color);
+    el.style.setProperty("--live-bg",Math.round(level*34)+"%");
+    el.style.setProperty("--live-bg2",Math.round(level*11)+"%");
+    el.style.setProperty("--live-ring",Math.round(level*88)+"%");
+    el.style.setProperty("--live-chip",Math.round(level*42)+"%");
+    el.style.setProperty("--live-chip2",Math.round(level*20)+"%");
+    el.style.setProperty("--live-glow",Math.round(level*52)+"%");
+    el.style.setProperty("--live-op",level.toFixed(2));
+   }else if(el.classList.contains("mxLive")){
+    el.classList.remove("mxLive");
+    el.style.removeProperty("--live-color");
+    el.style.removeProperty("--live-bg");
+    el.style.removeProperty("--live-bg2");
+    el.style.removeProperty("--live-ring");
+    el.style.removeProperty("--live-chip");
+    el.style.removeProperty("--live-chip2");
+    el.style.removeProperty("--live-glow");
+    el.style.removeProperty("--live-op");
+   }
+  }
+  if(liveCountRef.current)liveCountRef.current.textContent=`${litCount} active`;
+ },[lor?.activeSeq,lor?.frameTick,lor?.playing,lor?.currentCs,lor?.frameRef,groups,design,colPage,query,filter,density]);
+
+ // Open the printable build sheet inside an in-app preview modal so print/download always works reliably.
  function exportSheet(){
-  const html=matrixDocument(design,{origin:location.origin});
-  const tab=window.open("","_blank");
-  if(tab){tab.document.open();tab.document.write(html);tab.document.close();return}
-  const frame=document.createElement("iframe");
-  frame.style.cssText="position:fixed;width:0;height:0;border:0;visibility:hidden";
-  document.body.append(frame);
-  frame.contentDocument.open();frame.contentDocument.write(html);frame.contentDocument.close();
-  setTimeout(()=>{frame.contentWindow.print();setTimeout(()=>frame.remove(),1000)},400);
+  try{
+   setExportHtml(matrixDocument(design,{origin:location.origin}));
+  }catch(err){
+   notify(err?.message||"Could not build wiring sheet.",true,false);
+  }
+ }
+ function printExportSheet(){
+  const win=printFrameRef.current?.contentWindow;
+  if(!win){notify("Preview is still loading.",true,false);return}
+  win.focus();
+  win.print();
+ }
+ function openExportTab(){
+  if(!exportHtml)return;
+  const url=URL.createObjectURL(new Blob([exportHtml],{type:"text/html;charset=utf-8"}));
+  const tab=window.open(url,"_blank","noopener");
+  if(!tab){
+   URL.revokeObjectURL(url);
+   notify("Popup blocked — use Print or Download HTML instead.",true,false);
+   return;
+  }
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+ }
+ function downloadExportHtml(){
+  if(!exportHtml)return;
+  saveFile((design.name||"channel-matrix")+" - wiring sheets.html",exportHtml,"text/html;charset=utf-8");
+  notify("Downloaded printable HTML wiring sheet.",false,false);
  }
  const closeMenu=restore=>{const key=menu?.key;setMenu(null);if(restore&&key)moveCursor(key)};
 
@@ -664,6 +802,17 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
    <input ref={lorFileRef} type="file" hidden multiple accept=".loredit,.lms,.las,.lorprev,.xml,.lss,.zip" onChange={e=>{if(e.target.files?.length)importLorFilesToMatrix(e.target.files);e.target.value=""}}/>
    <input ref={lorFolderRef} type="file" hidden multiple onChange={e=>{if(e.target.files?.length)importLorFilesToMatrix(e.target.files);e.target.value=""}}/>
 
+   {lor?.activeSeq&&<div className="mxLiveBar" role="region" aria-label="Live show playback">
+    <button type="button" className={lor.playing?"primary":""} onClick={()=>lor.setPlaying(p=>!p)} aria-label={lor.playing?"Pause show":"Play show"}><I n={lor.playing?"pause":"play"} size={14}/><span>{lor.playing?"Pause":"Play"}</span></button>
+    <button type="button" className="tool" aria-label="Stop show" onClick={lor.stop}><I n="stop" size={14}/></button>
+    {lor.sequences?.length>1?<select className="mxSongSelect" aria-label="Song" value={lor.activeSeq.fileName} onChange={e=>lor.setActiveFile(e.target.value)}>
+     {lor.sequences.map(s=><option key={s.fileName} value={s.fileName}>{s.name}</option>)}
+    </select>:<strong className="mxSongName" title={lor.activeSeq.name}>{lor.activeSeq.name}</strong>}
+    <input type="range" className="mxScrub" min={0} max={lor.activeSeq.totalCentiseconds||100} value={Math.round(lor.currentCs)} onChange={e=>lor.scrub(Number(e.target.value))} aria-label="Scrub show"/>
+    <span className="mxLiveTime">{Math.floor(lor.currentCs/6000)}:{((lor.currentCs/100)%60).toFixed(1).padStart(4,"0")}</span>
+    <span ref={liveCountRef} className="mxLivePill">0 active</span>
+   </div>}
+
    {pages>1&&<nav className="mxPages" aria-label="Output columns">{Array.from({length:pages},(_,p)=>{
     const a=p*pageCols+1,b=Math.min((p+1)*pageCols,maxPorts),busy=groups.some(g=>range(a,b).some(n=>g.outputs.has(n)));
     return <button type="button" key={p} aria-pressed={p===page} className={busy?"busy":""} data-spring={drag&&p!==page?"page:"+p:undefined} onClick={()=>setColPage(p)}>{a}–{b}</button>;
@@ -726,6 +875,14 @@ export function ChannelMatrix({design,issues,change,editBox,editFixture,addBox,n
      </div>
     </div>
    </div>
+  </Modal>}
+  {exportHtml&&<Modal title="Wiring sheets · Print & export" close={()=>setExportHtml("")} className="wide mxExportModal">
+   <div className="mxExportActions">
+    <button type="button" className="primary" onClick={printExportSheet}><I n="printer" size={15}/>Print / Save PDF</button>
+    <button type="button" onClick={downloadExportHtml}><I n="download" size={15}/>Download HTML</button>
+    <button type="button" onClick={openExportTab}><I n="external" size={14}/>Open in tab</button>
+   </div>
+   <iframe ref={printFrameRef} className="mxExportFrame" title="Printable channel matrix" srcDoc={exportHtml}/>
   </Modal>}
  </div>;
 }

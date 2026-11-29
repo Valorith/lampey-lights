@@ -75,9 +75,16 @@ function floodHousing(f,dir){
  const normal=vector(f.normal||[0,1,0]).normalize();
  group.quaternion.setFromUnitVectors(up,normal);
  group.rotateY(T.MathUtils.degToRad(f.rotation||0));
- const shell=finish("#324043"),metal=finish("#64787b");box(group,[.33,.032,.23],[0,-.206,0],metal);
- for(const sign of [-1,1])box(group,[.028,.17,.035],[sign*.156,-.119,0],metal);
- const head=new T.Group();head.quaternion.setFromUnitVectors(new T.Vector3(0,0,1),dir.clone().applyQuaternion(group.quaternion.clone().invert()));group.add(head);
+ const shell=finish("#324043"),metal=finish("#64787b");
+ // Base plate, U-bracket yoke, and lamp head rotate together in azimuth (Y) so the entire floodlight faces its target,
+ // while the lamp head tilts purely in elevation (X) inside the yoke arms with zero roll twist.
+ const localDir=dir.clone().applyQuaternion(group.quaternion.clone().invert()).normalize();
+ const azimuth=Math.atan2(localDir.x,localDir.z);
+ const elevation=Math.asin(Math.max(-1,Math.min(1,localDir.y)));
+ const yoke=new T.Group();yoke.rotation.y=azimuth;group.add(yoke);
+ box(yoke,[.33,.032,.23],[0,-.206,0],metal);
+ for(const sign of [-1,1])box(yoke,[.028,.17,.035],[sign*.156,-.119,0],metal);
+ const head=new T.Group();head.rotation.x=-elevation;yoke.add(head);
  box(head,[.32,.24,.12],[0,0,0],shell);box(head,[.28,.20,.018],[0,0,.069],metal);
  const lens=new T.MeshBasicMaterial({color:f.color});box(head,[.24,.16,.012],[0,0,.083],lens);
  return {group,lens};
@@ -216,7 +223,7 @@ export function stageRenderer(scene,pathFor){
    const light=f.id+key;if(!fallback)lit.push({key:light,origin:vector(lampOrigin(f)),axis:vector(beamDirection(f)).normalize(),spread:f.spread??beamDefaults.spread,reach:f.reach??beamDefaults.reach});
    emitters.push({f,mat,lens,light})
   }cached=retained;projector.sync(lit);
-  for(const d of design.devices)if(d.point)props.add(equipment(d,cabinetCache,cabinetMaterial));
+  for(const d of design.devices)if(d.point&&d.visible!==false)props.add(equipment(d,cabinetCache,cabinetMaterial));
   pulseKey=null;visibilityKey=null;wireRecords=new Map(sceneCables(design).map(c=>[c.id,c]));
   for(const c of wireRecords.values())if(c.visible){const o=cableObject(c,design,pathFor);if(o)wires.add(o)}
   if(fallback){for(const root of [props,wires,garden]){root.updateMatrixWorld(true);root.traverse(o=>{if(!o.isMesh)return;const g=o.geometry,a=g.attributes.position,ix=g.index,glow=g.attributes.strength;

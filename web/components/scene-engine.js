@@ -199,6 +199,9 @@ export function createScene(host,events){
   if(selectedProp&&!selectedProp.row.locked){
    const base=screen(vec(selectedProp.point));
    if(base.z>=-1&&base.z<=1){ink.beginPath();ink.arc(base.x,base.y,6,0,Math.PI*2);ink.fillStyle="#13202c";ink.fill();ink.strokeStyle="#ffe097";ink.lineWidth=2;ink.stroke()}
+  }else if(state.mode==="select"&&chosen.size<2&&state.sel){
+   const selRun=state.design?.fixtures.find(x=>x.id===state.sel&&x.shape==="run"&&x.visible&&x.points.length>1);
+   if(selRun)line(fixturePath(selRun),"#ffe097b0",[3,4]);
   }
   if(ghostRoot){
    const [x,y,z]=ghostRoot,r=ghostPlant.width*.5;
@@ -213,7 +216,7 @@ export function createScene(host,events){
   function tag(p,text,color,id){const s=screen(vec(p));if(s.z>1||s.z< -1)return;ink.font="600 12px Figtree, system-ui, sans-serif";const tw=ink.measureText(text).width+20;let y=s.y-30;for(let n=0;n<4&&labels.some(l=>Math.abs(l.y-y)<21&&Math.abs(l.x-s.x)<(tw+l.w)/2);n++)y-=22;const x=s.x-tw/2;ink.fillStyle="#0a101dee";ink.beginPath();ink.roundRect(x,y,tw,21,6);ink.fill();ink.strokeStyle="#ffffff2e";ink.lineWidth=1;ink.stroke();ink.fillStyle=color;ink.beginPath();ink.roundRect(x+4,y+5,2.5,11,1.2);ink.fill();ink.fillStyle="#f5f0e6";ink.fillText(text,x+10,y+14.5);labels.push({x:s.x,y,w:tw,id})}
   for(const r of runs){if(r.pts.length&&(state.labels||r.f.id===state.sel||r.f.id===state.hover||chosen.has(r.f.id)))tag(r.pts[Math.floor(r.pts.length/2)].toArray(),r.f.name,r.f.color,r.f.id);
    if(state.mode==="edit"&&r.f.id===state.sel)line(fixturePath(r.f),"#ffce80")}
-  const box=state.design?.devices.find(d=>d.id===state.sel&&d.point);
+  const box=state.design?.devices.find(d=>d.id===state.sel&&d.point&&d.visible!==false);
   if(box){const s=screen(vec(box.point));events.anchor(s.x,s.y,s.z);const el=host.parentElement.querySelector(".boxPopover");if(el&&s.z<1){const x=s.x<el.offsetLeft?el.offsetLeft:s.x>el.offsetLeft+el.offsetWidth?el.offsetLeft+el.offsetWidth:Math.max(el.offsetLeft,Math.min(s.x,el.offsetLeft+el.offsetWidth));const y=Math.max(el.offsetTop+8,Math.min(s.y,el.offsetTop+el.offsetHeight-8));ink.strokeStyle="#b3ebc8";ink.lineWidth=1.4;ink.beginPath();ink.moveTo(s.x,s.y);ink.lineTo(x,y);ink.stroke();dot(box.point,"#b3ebc8",3)}for(const f of state.design.fixtures.filter(f=>f.device===box.id&&f.points.length&&f.visible)){
     const end=f.points[0],c=wires.find(c=>[c.from,c.to].includes("d/"+box.id)&&[c.from,c.to].includes("f/"+f.id));
     if(c?.visible&&!stage.animated())dot(cablePoints(c,state.design)[0],c.color,3);
@@ -221,10 +224,10 @@ export function createScene(host,events){
     dot(end,f.color,5);if(!state.labels)tag(end,"Ch "+f.port+" · "+f.name,f.color,f.id);
    }}
   for(const p of state.design?.plants||[])if(p.visible&&(p.id===state.sel||p.id===state.hover||state.labels||chosen.has(p.id)))tag([p.point[0],p.point[1]+p.height*.7,p.point[2]],p.name,"#8db88e",p.id);
-  const hovered=!(state.wiring||box)&&state.design?.devices.find(d=>d.id===state.hover&&d.point);if(hovered)tag(hovered.point,hovered.name,"#79dccc",hovered.id);
+  const hovered=!(state.wiring||box)&&state.design?.devices.find(d=>d.id===state.hover&&d.point&&d.visible!==false);if(hovered)tag(hovered.point,hovered.name,"#79dccc",hovered.id);
   const selCable=wires.some(c=>c.id===state.sel);
   if((state.wiring||box||selCable)&&state.design){
-   for(const d of state.design.devices.filter(d=>d.point)){const parent=state.design.devices.find(p=>p.id===d.parent&&p.point);if(parent&&(state.wiring||box?.id===d.id||box?.id===parent.id)&&!wires.some(c=>[c.from,c.to].includes("d/"+d.id)&&[c.from,c.to].includes("d/"+parent.id)))line([parent.point,d.point],d.model==="rx"?"#bfa8e7":"#83acc3",[2,6]);if(state.labels||d.id===state.sel||d.id===state.hover)tag(d.point,d.name,"#79dccc",d.id)}
+   for(const d of state.design.devices.filter(d=>d.point&&d.visible!==false)){const parent=state.design.devices.find(p=>p.id===d.parent&&p.point&&p.visible!==false);if(parent&&(state.wiring||box?.id===d.id||box?.id===parent.id)&&!wires.some(c=>[c.from,c.to].includes("d/"+d.id)&&[c.from,c.to].includes("d/"+parent.id)))line([parent.point,d.point],d.model==="rx"?"#bfa8e7":"#83acc3",[2,6]);if(state.labels||d.id===state.sel||d.id===state.hover)tag(d.point,d.name,"#79dccc",d.id)}
    for(const c of wires){if(!cableShown(c))continue;const pts=cablePoints(c,state.design);if(state.labels||c.id===state.sel||c.id===state.hover)tag(pts[Math.floor(pts.length/2)],c.name,c.color,c.id);
     // Keep obstructed spans visible through walls so you can always grab and pull them clear.
     const cp=cordPath(c,state.design);
@@ -537,8 +540,8 @@ export function createScene(host,events){
  function axisItems(){
   if(!gizmo||state.mode!=="select"||state.gizmo===false||!state.savedDesign||state.active===false)return null;
   const ids=state.multi?.length>1?state.multi:state.sel?[state.sel]:[];
-  if(ids.length===1&&!sceneProp(state.savedDesign,ids[0]))return null;
-  const items=ids.map(id=>findRow(state.savedDesign,id)).filter(o=>o&&!o.row.locked&&rowAnchor(o.group,o.row));
+  if(!ids.length)return null;
+  const items=ids.map(id=>findRow(state.savedDesign,id)).filter(o=>o&&!o.row.locked&&o.row.visible!==false&&!(o.group==="fixtures"&&o.row.plant)&&rowAnchor(o.group,o.row));
   return items.length?items:null;
  }
  function syncGizmo(){
@@ -615,7 +618,17 @@ export function createScene(host,events){
   if(on)viewportEl.dataset.ctrl="on";else{delete viewportEl.dataset.ctrl;hoverHandle=null;if(!lineDrag)surface.style.cursor="";if(selectedPoint&&!resolvedSelectedPoint())setSelectedPoint(null)}
   if(!axisDrag)syncGizmo();invalidate();
  }
- function groundAt(p){if(!fitted)return null;const hit=fitted.cast(vec([p[0],p[1]+.6,p[2]]),new T.Vector3(0,-1,0),3);return hit?hit.point.toArray():null}
+ function groundAt(p){
+  if(pickMeshes.length){
+   const downRay=new T.Raycaster(vec([p[0],Math.max(p[1]+2.5,6),p[2]]),new T.Vector3(0,-1,0),0,32);
+   const hits=downRay.intersectObjects(pickMeshes,false);
+   const lawn=hits.find(isLawn);
+   if(lawn)return lawn.point.toArray();
+  }
+  if(!fitted)return null;
+  const hit=fitted.cast(vec([p[0],p[1]+1.2,p[2]]),new T.Vector3(0,-1,0),12);
+  return hit?hit.point.toArray():null;
+ }
  function cableShown(c){
   const d=state.design;if(!d||!c.visible)return false;
   const filter=state.wiringFilter||"all",matches=filter==="all"||cableGroup(c.kind)===filter;
@@ -642,15 +655,15 @@ export function createScene(host,events){
   handleKey={design:state.design,sel:state.sel,wiring:state.wiring,filter:state.wiringFilter,mode:state.mode,multi:state.multi,wires};handleLines=lines;return lines;
  }
  // Lines whose handles are currently interactive on screen:
- // - Always the selected cable (no Ctrl required) or the strand in edit mode
- // - Plus all visible wires when holding Ctrl in select mode
+ // - The strand being reshaped in edit mode ("Move points")
+ // - The selected cable in select mode (no Ctrl required), or all visible cables when holding Ctrl
  function activeEditLines(){
   if(state.mode==="edit")return editableLines().filter(l=>l.group==="fixtures"&&l.id===state.sel);
   if(state.mode!=="select")return [];
-  const all=editableLines();
-  if(ctrlHeld||lineDrag)return all;
   if(state.multi?.length>1)return [];
-  return all.filter(l=>l.group==="cables"&&l.id===state.sel);
+  const cables=editableLines().filter(l=>l.group==="cables");
+  if(ctrlHeld||lineDrag)return cables;
+  return cables.filter(l=>l.id===state.sel);
  }
  function local(e){const rect=surface.getBoundingClientRect();return {x:e.clientX-rect.left,y:e.clientY-rect.top}}
  function handleAt(e){
@@ -745,11 +758,20 @@ export function createScene(host,events){
   const x0=Math.min(m.x0,m.x1),x1=Math.max(m.x0,m.x1),y0=Math.min(m.y0,m.y1),y1=Math.max(m.y0,m.y1);
   const inside=p=>{const s=screen(p.isVector3?p:vec(p));return s.z>=-1&&s.z<=1&&s.x>=x0&&s.x<=x1&&s.y>=y0&&s.y<=y1};
   const d=state.design,ids=[];
-  // Strands count when most of their bulbs are inside; props by their base.
-  for(const r of runs)if(r.f.shape==="run"||r.f.plant){const n=r.pts.filter(inside).length;if(n&&n>=r.pts.length/2)ids.push(r.f.id)}
+  // Match strands when a meaningful slice of their bulbs is inside; match props if any bulb or anchor is inside.
+  for(const r of runs){
+   const n=r.pts.filter(inside).length;
+   if(!n)continue;
+   if(r.f.shape==="run"||r.f.plant){
+    const need=Math.min(2,r.pts.length,Math.max(1,Math.ceil(r.pts.length*.2)));
+    if(n>=need)ids.push(r.f.id);
+   }else{
+    ids.push(r.f.id);
+   }
+  }
   for(const f of d.fixtures)if(f.visible&&f.points.length&&f.shape!=="run"&&!f.plant&&inside(f.points[0]))ids.push(f.id);
-  for(const p of d.plants||[])if(p.visible&&(inside(p.point)||inside([p.point[0],p.point[1]+p.height*.45,p.point[2]])))ids.push(p.id);
-  for(const x of d.devices)if(x.point&&inside(x.point))ids.push(x.id);
+  for(const p of d.plants||[])if(p.visible&&(inside(p.point)||inside([p.point[0],p.point[1]+p.height*.45,p.point[2]])||inside([p.point[0],p.point[1]+p.height*.8,p.point[2]])))ids.push(p.id);
+  for(const x of d.devices)if(x.point&&x.visible!==false&&inside(x.point))ids.push(x.id);
   return [...new Set(ids)];
  }
  function editDown(e){
@@ -826,14 +848,24 @@ export function createScene(host,events){
   // A shortcut such as Ctrl C should not flash the dots.
   if(e.ctrlKey||e.metaKey){clearTimeout(ctrlTimer);if(!lineDrag)setCtrl(false)}
  }
- // Hover feedback for active cable/strand handles, sliding "+" insert bead, and Ctrl prop moves.
+ // Any scene item that can be dragged as a whole (single-anchor props/plants/boxes + unmounted light strands).
+ function movableItem(design,id){
+  const prop=sceneProp(design,id);
+  if(prop&&prop.row.visible!==false)return prop;
+  const f=design?.fixtures?.find(x=>x.id===id);
+  if(!f||f.shape!=="run"||f.plant||!f.visible||f.points.length<2)return null;
+  const point=rowAnchor("fixtures",f);
+  return point?{group:"fixtures",row:f,point,isRun:true}:null;
+ }
+ // Hover feedback for active cable/strand handles, sliding "+" insert bead, box-select crosshair, and Ctrl prop/strand moves.
  function lineHover(e){
   const hit=handleAt(e),key=hit?hit.line.id+":"+hit.handle.kind+":"+hit.handle.index:null;
   const slide=!hit?slideAt(e):null;
   const slideChanged=(hoverSlide?.line.id!==slide?.line.id)||(hoverSlide?.index!==slide?.index)||(slide&&hoverSlide&&Math.hypot(slide.x-hoverSlide.x,slide.y-hoverSlide.y)>1.5)||(!!slide!==!!hoverSlide);
   if(key!==hoverHandle||slideChanged){hoverHandle=key;hoverSlide=slide;invalidate()}
   let cur=hit||slide?"grab":"";
-  if(!cur&&ctrlHeld&&model){const id=pickedId(resolveHit(e)),prop=sceneProp(state.savedDesign,id);if(prop&&!prop.row.locked)cur="move"}
+  if(!cur&&state.mode==="select"&&state.boxSelect&&!ctrlHeld)cur="crosshair";
+  if(!cur&&ctrlHeld&&model){const id=pickedId(resolveHit(e)),prop=movableItem(state.savedDesign,id);if(prop&&!prop.row.locked)cur="move"}
   surface.style.cursor=cur;
  }
  function nudgeWaypoint(key,big,vertical){
@@ -873,26 +905,46 @@ export function createScene(host,events){
   selected:()=>state.mode==="select"?sceneProp(state.savedDesign,state.sel):null,
   grab(ev){
    if(!model||state.mode!=="select"||gizmoArmed)return null;
-   const hit=resolveHit(ev),id=pickedId(hit),prop=sceneProp(state.savedDesign,id);
+   const hit=resolveHit(ev),id=pickedId(hit),prop=movableItem(state.savedDesign,id);
    if(!prop||prop.row.locked)return null;
-   const shown=sceneProp(state.design,id),base=screen(vec(shown.point));
+   const shown=movableItem(state.design,id)||prop,base=screen(vec(shown.point));
    // Dragging one item of a multi-selection carries the rest along by the same offset.
-   const others=state.multi?.length>1&&state.multi.includes(id)?state.multi.filter(x=>x!==id).map(x=>findRow(state.savedDesign,x)).filter(o=>o&&!o.row.locked):[];
+   const others=state.multi?.length>1&&state.multi.includes(id)?state.multi.filter(x=>x!==id).map(x=>findRow(state.savedDesign,x)).filter(o=>o&&!o.row.locked&&o.row.visible!==false):[];
    tween=null;return {prop,offset:{x:base.x-hit.x,y:base.y-hit.y},others};
   },
   select:id=>{if(!state.multi?.includes(id))events.pick(id)},
   place({prop,offset,others},ev){
-   if(state.mode!=="select"||sceneProp(state.savedDesign,prop.row.id)?.row!==prop.row)return null;
-   const hit=propertyHit(ev,offset);if(!hit)return null;
-   let row;
-   if(prop.group==="plants"){if(!isLawn(hit))return null;row=moveProp(prop,hit.point.toArray())}
-   else{
-    const normal=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-    if(normal.dot(ray.ray.direction)>0)normal.negate();
-    row=moveProp(prop,hit.point.clone().addScaledVector(normal,.045).toArray(),normal.toArray());
+   if(state.mode!=="select"||movableItem(state.savedDesign,prop.row.id)?.row!==prop.row)return null;
+   const hit=propertyHit(ev,offset);
+   let row,delta;
+   if(prop.isRun){
+    let targetPt=null;
+    if(hit){
+     const normal=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+     if(normal.dot(ray.ray.direction)>0)normal.negate();
+     targetPt=hit.point.clone().addScaledVector(normal,.045).toArray();
+    }
+    if(!targetPt){
+     const {x,y}=local(ev);
+     cam.updateMatrixWorld();
+     ray.setFromCamera({x:2*(x+offset.x)/w-1,y:1-2*(y+offset.y)/h},cam);
+     targetPt=fallbackPlaneHit(prop.point,[0,1,0])?.point||null;
+    }
+    if(!targetPt)return null;
+    delta=targetPt.map((v,i)=>v-prop.point[i]);
+    row=translateRow("fixtures",prop.row,delta);
+   }else{
+    if(!hit)return null;
+    if(prop.group==="plants"){if(!isLawn(hit))return null;row=moveProp(prop,hit.point.toArray())}
+    else{
+     const normal=hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+     if(normal.dot(ray.ray.direction)>0)normal.negate();
+     row=moveProp(prop,hit.point.clone().addScaledVector(normal,.045).toArray(),normal.toArray());
+    }
+    const to=rowAnchor(prop.group,row);
+    delta=to.map((v,i)=>v-prop.point[i]);
    }
-   const to=rowAnchor(prop.group,row),delta=to.map((v,i)=>v-prop.point[i]);
-   return [{group:prop.group,row,from:prop.row},...others.map(o=>({group:o.group,row:translateRow(o.group,o.row,delta,groundAt),from:o.row}))];
+   return [{group:prop.group,row,from:prop.row},...others.map(o=>({group:o.group,row:translateRow(o.group,o.row,delta,o.group==="plants"?groundAt:null),from:o.row}))];
   },
   preview:target=>events.propPreview(target),
   commit:(prop,rows)=>events.propDrop(prop,rows),
@@ -917,7 +969,7 @@ export function createScene(host,events){
  surface.addEventListener("pointerdown",pointerDown,true);surface.addEventListener("pointerup",pointerUp);surface.addEventListener("pointermove",pointerMove);surface.addEventListener("pointerleave",pointerLeave);surface.addEventListener("dblclick",doubleClick);surface.addEventListener("pointercancel",cancel);
  const visibility=()=>{if(!document.hidden)invalidate()};document.addEventListener("visibilitychange",visibility);window.addEventListener("focus",visibility);
  // Where the pointer rests on the property, for pasting at the cursor.
- function pointerPoint(){if(!lastMove||!model||state.mode!=="select")return null;const hit=resolveHit(lastMove);return hit.point?{point:hit.point,normal:hit.normal}:null}
+ function pointerPoint(opts){if(!lastMove||!model||state.mode!=="select")return null;const hit=resolveHit(lastMove,opts);return hit.point?{point:hit.point,normal:hit.normal}:null}
  function camAxes(){const right=new T.Vector3().setFromMatrixColumn(cam.matrixWorld,0).setY(0).normalize(),forward=new T.Vector3().setFromMatrixColumn(cam.matrixWorld,2).negate().setY(0).normalize();return {right:right.toArray(),forward:forward.toArray()}}
  return {invalidate,previewPlant,clearPlantPreview,lawnAt,pointerPoint,camAxes,groundAt,nudgeWaypoint,removeSelectedWaypoint,selectedWaypoint:()=>resolvedSelectedPoint()?selectedPoint:null,clearWaypoint:()=>setSelectedPoint(null),update(s){if(state.mode==="plant"&&s.mode!=="plant")clearPlantPreview();const design=routes.placeBodies(s.design),refresh=design!==state.design||s.night!==state.night;const preview=s.draft!==state.draft||refresh;
   // A new tool starts clean; while a drag tool is active the right button orbits instead of panning.

@@ -71,7 +71,7 @@ export default function Studio(){
  function pick(v){setSel(v);setGroup([])}
  function choose(ids){setGroup(ids.length>1?ids:[]);setSel(ids.at(-1)||"")}
  function togglePick(key){const has=selection.includes(key),next=has?selection.filter(x=>x!==key):[...selection,key];setGroup(next.length>1?next:[]);setSel(has?next.at(-1)||"":key)}
- function selectMany(ids,add){choose(add?[...new Set([...selection,...ids])]:ids)}
+ function selectMany(ids,add){choose(add?[...new Set([...selection,...ids])]:ids);if(ids.length)setBoxTool(false)}
  const allCables=()=>routes?.cables(design)??sceneCables(design);
  function rowsFor(ids){const cords=allCables();return ids.map(key=>{const hit=findRow(design,key);if(hit)return hit;const cord=cords.find(x=>x.id===key);return cord&&{group:"cables",row:cord}}).filter(Boolean)}
  const plural=(n,word)=>n+" "+word+(n===1?"":"s");
@@ -120,19 +120,29 @@ export default function Studio(){
   store.change(removeRows(design,data.items.map(i=>findRow(design,i.row.id)).filter(Boolean)));pick("");
   toast("Cut "+what,{id:"clipboard",action:{label:"Undo",run:()=>{store.undo();settle()}}});
  }
- // Paste at the pointer when it rests on the property, otherwise beside the originals.
+ // Paste at the pointer when it rests on a fresh spot, otherwise cleanly offset beside the originals.
  function paste(data=clip.current){
   if(!data)return;
-  const at=data===clip.current?engine.current?.pointerPoint():null;let place;
-  if(at)place={to:at.point,normal:at.normal};
-  else{const step=data===clip.current?++pasteCount.current:1,right=engine.current?.camAxes().right||[1,0,0];place={offset:right.map(v=>v*.6*step)}}
+  const hasGroundTree=data.items.some(i=>i.group==="plants"||(i.group==="fixtures"&&i.row.shape==="tree"));
+  const at=data===clip.current?engine.current?.pointerPoint(hasGroundTree?{ignorePlants:true}:undefined):null;
+  const tooClose=at&&Math.hypot(at.point[0]-data.anchor[0],at.point[2]-data.anchor[2])<.45;
+  let place;
+  if(at&&!tooClose){
+   const targetPt=hasGroundTree?engine.current?.groundAt?.(at.point)||at.point:at.point;
+   place={to:targetPt,normal:hasGroundTree?[0,1,0]:at.normal};
+  }else{
+   const step=data===clip.current?++pasteCount.current:1;
+   const right=engine.current?.camAxes().right||[1,0,0];
+   const spacing=hasGroundTree?1.5:.75;
+   place={offset:right.map(v=>v*spacing*step)};
+  }
   const result=pasteRows(design,data,{...place,ground:engine.current?.groundAt});
   if(result.error){setError(result.error);return}
   store.change(result.design);choose(result.ids);
   toast("Pasted "+(result.ids.length===1?result.design.fixtures.concat(result.design.plants||[],result.design.devices).find(r=>r.id===result.ids[0])?.name:plural(result.ids.length,"item")),{kind:"success",id:"clipboard",action:{label:"Undo",run:()=>{store.undo();settle()}}});
  }
  function duplicateMany(){const data=copyRows(design,selection);if(data)paste(data);else setError("Select a light, plant or box to duplicate.")}
- function selectAll(){choose([...design.fixtures.filter(x=>x.visible&&x.points.length).map(x=>x.id),...(design.plants||[]).filter(x=>x.visible).map(x=>x.id),...design.devices.filter(x=>x.point).map(x=>x.id)])}
+ function selectAll(){choose([...design.fixtures.filter(x=>x.visible&&x.points.length).map(x=>x.id),...(design.plants||[]).filter(x=>x.visible).map(x=>x.id),...design.devices.filter(x=>x.point&&x.visible!==false).map(x=>x.id)])}
  // Arrow keys slide the selection across its surface: along a wall, or across the ground.
  function nudge(key,big){
   const axes=engine.current?.camAxes();if(!axes||!selection.length)return;
@@ -282,18 +292,49 @@ export default function Studio(){
  }
  function frame(key){const point=key?centre(key):many?selectionCentre(design,selection):sel&&centre(sel);if(point)engine.current?.focus(point)}
  function select(key){reset();pick(key);setMobile(false)}
- function setVisible(group,rows,on){const ids=new Set(rows.map(r=>r.id));store.change({...design,[group]:design[group].map(v=>ids.has(v.id)?{...v,visible:on}:v)})}
+ function setVisible(group,rows,on){
+  const ids=new Set(rows.map(r=>r.id));
+  store.change({...design,[group]:design[group].map(v=>ids.has(v.id)?{...v,visible:on}:v)});
+ }
  function duplicate(){
+  const data=copyRows(design,selection);
+  if(data){paste(data);return}
   if(f&&!f.plant){const copy={...f,locked:false,id:id(),name:(f.name+" copy").slice(0,160),device:"",autoCord:undefined};
-   if(f.shape==="run"||!f.points.length)edit(null,{...copy,points:[],mount:f.mount||"porch.fascia",normal:undefined,normals:undefined});else begin(copy,"prop")}
+   edit(null,{...copy,points:[],mount:f.mount||"porch.fascia",normal:undefined,normals:undefined})}
   else if(p)begin({...p,locked:false,id:id(),name:(p.name+" copy").slice(0,160)},"plant");
  }
  function editSelection(){if(f)edit(f);else if(d)box(d);else if(p)dlg({kind:"plant",v:p});else if(c)cableForm(c,true)}
  function removeMany(){const rows=rowsFor(selection),what=plural(rows.length,"item");dlg({kind:"confirm",title:"Remove "+what+"?",detail:"Mounted and patched lights stay in the show.",action:()=>{store.change(removeRows(design,rows));pick("");close();toast("Removed "+what,{action:{label:"Undo",run:()=>store.undo()}})}})}
  function lockMany(on){store.change(current=>applyRows(current,selection.map(key=>findRow(current,key)).filter(Boolean).map(({group:kind,row})=>({group:kind,row:{...row,locked:on}}))))}
- function showMany(on){store.change(current=>applyRows(current,selection.map(key=>findRow(current,key)).filter(hit=>hit&&hit.group!=="devices").map(({group:kind,row})=>({group:kind,row:{...row,visible:on}}))))}
+ function showMany(on){
+  store.change(current=>applyRows(current,selection.map(key=>findRow(current,key)).filter(Boolean).map(({group:kind,row})=>({group:kind,row:{...row,visible:on}}))));
+  if(!on)toast("Hid "+plural(selection.length,"item"),{id:"visibility",action:{label:"Undo",run:()=>{store.undo();settle()}}});
+ }
+ function unhideAll(){
+  const next={
+   ...design,
+   fixtures:design.fixtures.map(v=>v.visible===false?{...v,visible:true}:v),
+   plants:(design.plants||[]).map(v=>v.visible===false?{...v,visible:true}:v),
+   devices:design.devices.map(v=>v.visible===false?{...v,visible:true}:v),
+   cables:(design.cables||[]).map(v=>v.visible===false?{...v,visible:true}:v)
+  };
+  store.change(next);
+  toast("Unhid all items",{kind:"success",id:"visibility",action:{label:"Undo",run:()=>{store.undo();settle()}}});
+ }
+ function hideUnpatched(){
+  const unused=design.fixtures.filter(x=>x.visible!==false&&!x.device);
+  if(!unused.length){toast("All visible lights are patched",{id:"visibility"});return}
+  setVisible("fixtures",unused,false);
+  toast("Hid "+plural(unused.length,"unpatched light"),{id:"visibility",action:{label:"Undo",run:()=>{store.undo();settle()}}});
+ }
  function removeSelection(){if(many){removeMany();return}if(f)remove("fixtures",f);else if(d)remove("devices",d);else if(p)remove("plants",p);else if(c)remove("cables",c)}
- function toggleSelection(){if(many){showMany(!rowsFor(selection).some(r=>r.group!=="devices"&&r.row.visible))}else if(f)setVisible("fixtures",[f],!f.visible);else if(p)setVisible("plants",[p],!p.visible);else if(c&&!c.inferred)setVisible("cables",[c],!c.visible)}
+ function toggleSelection(){
+  if(many){showMany(!rowsFor(selection).some(r=>r.row.visible!==false));return}
+  if(f){const next=!f.visible;setVisible("fixtures",[f],next);if(!next)toast("Hid "+f.name,{id:"visibility",action:{label:"Undo",run:()=>{store.undo();settle()}}})}
+  else if(d){const next=d.visible===false;setVisible("devices",[d],next);if(!next)toast("Hid "+d.name,{id:"visibility",action:{label:"Undo",run:()=>{store.undo();settle()}}})}
+  else if(p){const next=!p.visible;setVisible("plants",[p],next);if(!next)toast("Hid "+p.name,{id:"visibility",action:{label:"Undo",run:()=>{store.undo();settle()}}})}
+  else if(c&&!c.inferred){const next=!c.visible;setVisible("cables",[c],next);if(!next)toast("Hid "+c.name,{id:"visibility",action:{label:"Undo",run:()=>{store.undo();settle()}}})}
+ }
  function goView(name){setView(name);engine.current?.preset(name)}
  function back(){if(!draft.length)return;draftNormals.current.pop();setDraft(a=>a.slice(0,-1))}
  function chooseTool(next){if(next!==tool){setTool(next);setDraft([]);draftNormals.current=[]}}
@@ -317,7 +358,7 @@ export default function Studio(){
    const editing=tab==="Layout"&&mode==="select",text=!!window.getSelection?.()?.toString();
    if(k==="z"){e.preventDefault();e.shiftKey?redo():undo()}else if(k==="y"){e.preventDefault();redo()}
    else if(!editing)return;
-   else if(k==="d"&&(many||f||p)){e.preventDefault();many?duplicateMany():duplicate()}
+   else if(k==="d"&&(many||f||p||d)){e.preventDefault();many?duplicateMany():duplicate()}
    else if((k==="c"||k==="x")&&selection.length&&!text){e.preventDefault();copySelection(k==="x")}
    else if(k==="v"&&clip.current){e.preventDefault();paste()}
    else if(k==="a"){e.preventDefault();selectAll()}
@@ -346,7 +387,7 @@ export default function Studio(){
   if(run){e.preventDefault();run()}
  };
 
- const controllerProps=d&&{box:d,routes,design,issues,lockButton,save:v=>upsert("devices",{...d,name:v.name,model:v.model,unit:v.unit,net:v.net,ip:v.ip,portCount:v.portCount}),close:()=>{close();pick("")},edit:()=>box(d),move:()=>begin(d,"box"),details:()=>dlg({kind:"controller"}),route:routeOutput,routeData:parent=>routeDataLink(d,parent),routePower:()=>routeBoxCable(d,"power"),routeDataNew:()=>routeBoxCable(d,"data"),selectCable:focusCable,editCable:c=>cableForm(c,true),assign:(id,port)=>{const result=planPatch(design,id,d.id,port);if(result.error)setError(result.error);else store.change(applyPatch(design,result.fixture))},toggle:port=>{const ports=d.offPorts||[];upsert("devices",{...d,offPorts:ports.includes(port)?ports.filter(n=>n!==port):[...ports,port]})}};
+ const controllerProps=d&&{box:d,routes,design,issues,lockButton,toggleVisible:toggleSelection,save:v=>upsert("devices",{...d,name:v.name,model:v.model,unit:v.unit,net:v.net,ip:v.ip,portCount:v.portCount}),close:()=>{close();pick("")},edit:()=>box(d),move:()=>begin(d,"box"),details:()=>dlg({kind:"controller"}),route:routeOutput,routeData:parent=>routeDataLink(d,parent),routePower:()=>routeBoxCable(d,"power"),routeDataNew:()=>routeBoxCable(d,"data"),selectCable:focusCable,editCable:c=>cableForm(c,true),assign:(id,port)=>{const result=planPatch(design,id,d.id,port);if(result.error)setError(result.error);else store.change(applyPatch(design,result.fixture))},toggle:port=>{const ports=d.offPorts||[];upsert("devices",{...d,offPorts:ports.includes(port)?ports.filter(n=>n!==port):[...ports,port]})}};
  const historyAdd=r=>edit(null,{name:r[1]||r[0],reference:r[0],zone:/porch|driveway/i.test(r[2])?r[2]:"Unsorted",notes:r[2],state:/bad|unknown|something plugged/i.test(r.join(" "))?"Needs check":"Planned",type:/pixie/i.test(r.join(" "))?"pixel":/floo[d t]|Box 28/i.test(r.join(" "))?"dc":"ac",shape:/floo[d t]|Box 28/i.test(r.join(" "))?"flood":/pixie arch/i.test(r.join(" "))?"arch":"run",points:[],color:/blue/i.test(r[1])?"#88bbff":/red/i.test(r[1])?"#ff7773":"#ffd394"});
  const modeText={draw:"Click along the surface to draw the strand",box:"Click a surface to place the equipment",plant:"Click the ground to place the planting",aim:"Click where the beam should land",cable:"Click along the house or yard · Shift level/plumb · Alt free",edit:"Drag dots to reshape · Hover line to add bend · Double-click dot to remove",prop:"Click a surface to place the fixture"}[mode]||"Click a surface";
  const points=mode==="draw"?draft.length:mode==="cable"?cableDraft.length:null;
@@ -397,7 +438,7 @@ export default function Studio(){
   </div>
  </header>
  <div style={tab==="Layout"?undefined:{display:"none"}} className={"workspace"+(panel?"":" collapsed")}>
-  <SceneList design={design} routes={routes} sel={sel} search={search} setSearch={filter} searchRef={searchBox} issues={issues} select={select} frame={key=>{select(key);setTimeout(()=>frame(key),30)}} setVisible={setVisible} hover={setHover} openToolbox={()=>dlg({kind:"tools",tab:"Lights"})} collapse={()=>setPanel(false)} closeMobile={()=>setMobile(false)} open={mobile}/>
+  <SceneList design={design} routes={routes} sel={sel} search={search} setSearch={filter} searchRef={searchBox} issues={issues} select={select} frame={key=>{select(key);setTimeout(()=>frame(key),30)}} setVisible={setVisible} unhideAll={unhideAll} hideUnpatched={hideUnpatched} hover={setHover} openToolbox={()=>dlg({kind:"tools",tab:"Lights"})} collapse={()=>setPanel(false)} closeMobile={()=>setMobile(false)} open={mobile}/>
   {mobile&&<div className="scrim" onClick={()=>setMobile(false)}/>}
   <main className="editor"><h1 className="srOnly">Property layout</h1>
   <section ref={viewport} data-mode={mode} className={"viewport "+(night?"night":"day")+(play?" playing":"")}>
@@ -418,8 +459,8 @@ export default function Studio(){
    {!ready&&<div className="loading" role="status"><Bulbs/>Loading property</div>}
    {mode==="select"&&d&&!many&&<Controller key={d.id} {...controllerProps}/>}
    <div className="stageBottom">
-    {many&&mode==="select"&&(()=>{const rows=rowsFor(selection),locks=rows.filter(r=>r.group!=="cables"),locked=locks.length>0&&locks.every(r=>r.row.locked),shown=rows.some(r=>r.group!=="devices"&&r.row.visible);return <div className="selection" key="many"><span className="selIcon"><I n="layers"/></span><div className="selText"><strong>{rows.length} selected</strong><small>{describeRows(rows)}</small></div><span className="divider"/>{locks.length>0&&<Tool n={locked?"lock":"unlock"} label={locked?"Unlock all":"Lock all"} action={()=>lockMany(!locked)}/>}<Tool n="target" label="Frame in view" tip="Frame · F" action={()=>frame()}/><Tool n="copy" label="Duplicate" tip="Duplicate · Ctrl D" action={duplicateMany}/><Tool n={shown?"eye":"eyeOff"} label={shown?"Hide":"Show"} tip={(shown?"Hide":"Show")+" · H"} action={toggleSelection}/><Tool n="trash" label="Remove" tip="Remove · Del" className="dangerTool" action={removeMany}/><Tool n="x" label="Deselect" tip="Deselect · Esc" action={()=>pick("")}/></div>})()}
-    {!many&&f&&mode==="select"&&<div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}</small></div><button onClick={()=>edit(f)}><I n="edit" size={15}/>Edit</button>{f.shape==="flood"&&f.points.length>0&&<button onClick={()=>begin(f,"aim")}><I n="target" size={15}/>Aim</button>}{f.plant&&<button onClick={()=>plantLights(null,f)}>Mounting</button>}{f.points.length>0&&!f.plant?<button disabled={f.locked} onClick={()=>setMode("edit")}><I n="move" size={15}/>Move points</button>:!f.points.length&&<button className="primary" onClick={()=>begin(f,f.shape==="run"?"draw":"prop")}><I n="pin" size={15}/>Place</button>}{tail(f,"fixtures",!f.plant)}</div>}
+    {many&&mode==="select"&&(()=>{const rows=rowsFor(selection),locks=rows.filter(r=>r.group!=="cables"),locked=locks.length>0&&locks.every(r=>r.row.locked),shown=rows.some(r=>r.row.visible!==false);return <div className="selection" key="many"><span className="selIcon"><I n="layers"/></span><div className="selText"><strong>{rows.length} selected</strong><small>{describeRows(rows)}</small></div><span className="divider"/>{locks.length>0&&<Tool n={locked?"lock":"unlock"} label={locked?"Unlock all":"Lock all"} action={()=>lockMany(!locked)}/>}<Tool n="target" label="Frame in view" tip="Frame · F" action={()=>frame()}/><Tool n="copy" label="Duplicate" tip="Duplicate · Ctrl D" action={duplicateMany}/><Tool n={shown?"eye":"eyeOff"} label={shown?"Hide":"Show"} tip={(shown?"Hide":"Show")+" · H"} action={toggleSelection}/><Tool n="trash" label="Remove" tip="Remove · Del" className="dangerTool" action={removeMany}/><Tool n="x" label="Deselect" tip="Deselect · Esc" action={()=>pick("")}/></div>})()}
+    {!many&&f&&mode==="select"&&(()=>{const splitMatch=/^(.+?)\s*·\s*S\d+$/.exec(f.name);const siblings=splitMatch?design.fixtures.filter(x=>x.visible&&x.points.length&&x.name.startsWith(splitMatch[1]+" · S")):[];return <div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}</small></div>{siblings.length>1&&<button onClick={()=>choose(siblings.map(x=>x.id))}><I n="layers" size={15}/>Select all {siblings.length}</button>}<button onClick={()=>edit(f)}><I n="edit" size={15}/>Edit</button>{f.shape==="flood"&&f.points.length>0&&<button onClick={()=>begin(f,"aim")}><I n="target" size={15}/>Aim</button>}{f.plant&&<button onClick={()=>plantLights(null,f)}>Mounting</button>}{f.points.length>0&&!f.plant?<button disabled={f.locked} onClick={()=>setMode("edit")}><I n="move" size={15}/>Move points</button>:!f.points.length&&<button className="primary" onClick={()=>begin(f,f.shape==="run"?"draw":"prop")}><I n="pin" size={15}/>Place</button>}{tail(f,"fixtures",!f.plant)}</div>})()}
     {!many&&mode==="select"&&p&&<div className="selection" key={p.id}><span className="selIcon"><I n="tree"/></span><div className="selText"><strong>{p.name}</strong><small>{species[p.kind]} · {feet(p.height)}</small></div><button onClick={()=>plantLights(p)}><I n="strand" size={15}/>Mount lights</button><button onClick={()=>dlg({kind:"plant",v:p})}><I n="edit" size={15}/>Edit</button><button disabled={p.locked} onClick={()=>begin(p,"plant")}><I n="move" size={15}/>Move</button>{tail(p,"plants",true)}</div>}
     {!many&&mode==="select"&&c&&(()=>{const cPath=routes?.cable(c,design),blocked=!!cPath?.obstructed,editable=routes?.editableCable(c,design)??c,ptSelected=activePt?.id===c.id,styles=["corners","smooth","hanging"],nextStyle=styles[(styles.indexOf(c.style)+1)%styles.length],styleLabel={corners:"Straight",smooth:"Smooth",hanging:"Hanging"}[c.style]||"Straight";return <div className="selection" key={c.id}><i className="wire big" style={{"--c":blocked?"#ff5a67":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{blocked?"Clips model · pull red span around corner":(c.inferred?"Estimated · ":"")+cordLabel(c,cPath)+" · "+cableKinds[c.kind].name}</small></div><button onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><button data-tip="Switch route shape" onClick={()=>upsert("cables",{...editable,style:nextStyle})}>{styleLabel}</button><button onClick={()=>begin(editable,"cable")}><I n="cable" size={15}/>Redraw</button>{editable.points.length>2&&<button onClick={()=>tidyCable(c)}>Tidy</button>}{ptSelected&&<button className="danger" onClick={()=>engine.current?.removeSelectedWaypoint()}>Remove pt</button>}{tail(c,c.inferred?null:"cables",false)}</div>})()}
     {lor.activeSeq&&mode==="select"&&<div className="showFloat">
@@ -434,7 +475,7 @@ export default function Studio(){
     mode==="prop"&&pending?<PropBar fixture={pending} setFixture={setPending} turn={turn} setTurn={setTurn} repeat={repeat} setRepeat={setRepeat} cancel={reset}/>:
     <div className={"dock"+(mode==="select"?"":" busy")} key={mode==="select"?"idle":"busy"}>{mode==="select"?<>
      <Tool n="cursor" label="Select" tip="Select · Esc" action={()=>{setBoxTool(false);pick("")}} active={!boxTool}/>
-     <Tool n="rect" label="Box select" tip="Box select · B" action={()=>setBoxTool(v=>!v)} active={boxTool}/>
+     <button className={boxTool?"on":""} aria-pressed={boxTool} data-tip="Box select · B (or Shift+drag)" onClick={()=>setBoxTool(v=>!v)}><I n="rect"/><span>Box select</span></button>
      <button data-tip="Draw strand · D" onClick={()=>drawStrand()}><I n="draw"/><span>Draw strand</span></button>
      <button data-tip="Toolbox · T" onClick={()=>dlg({kind:"tools",tab:"Lights"})}><I n="bulb"/><span>Lights</span></button>
      <button onClick={()=>dlg({kind:"tools",tab:"Garden"})}><I n="tree"/><span>Garden</span></button>
@@ -447,7 +488,7 @@ export default function Studio(){
      <button data-tip="Esc" onClick={reset}>{mode==="edit"?"Done":"Cancel"}</button>
     </>}</div>}
    </div>
-   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag to select · Shift adds":many?"Ctrl-drag to move · Arrows nudge":activeProp&&!activeProp.row.locked?"Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Click any wire to shape · Shift-drag to box select"}</span><span className="hintCtrl">Drag any wire dot to reshape · Double-click dot to remove</span></div>
+   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag a box to multi-select · Shift adds":many?"Drag arrows or Ctrl-drag to move · Arrows nudge":f&&f.shape==="run"&&!f.plant&&!f.locked?"Drag arrows or Ctrl-drag to move strand · Move points to reshape":activeProp&&!activeProp.row.locked?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag or Box select to multi-select · Click any wire to shape"}</span><span className="hintCtrl">Ctrl-drag any prop or strand to move · Drag wire dots to reshape</span></div>
   </section></main></div>
  {tab==="Layout"?null:tab==="Show"?<ShowStudio lor={lor} design={design} groundAt={(x,z)=>{const hit=engine.current?.groundAt?.([x,0.2,z])||engine.current?.groundAt?.([x,-1.4,z]);return hit?hit[1]:undefined}} onImportDesign={next=>store.change(next)} onWatch3D={()=>setTab("Layout")} onOpenMatrix={()=>setTab("Matrix")} toast={toast}/>:tab==="Matrix"?<ChannelMatrix key={store.id} design={design} issues={issues} lor={lor} change={store.change} editBox={box} editFixture={edit} addBox={()=>design.networks.length?box():net()} notify={(message,error,undoable)=>toast(message,{kind:error?"error":"success",id:"matrix-patch",action:undoable?{label:"Undo",run:()=>{store.undo();settle()}}:null})}/>:tab==="Network"?<Network design={design} issues={issues} editNet={net} editBox={box} open={openRecord} locate={d=>{begin(d,"box")}}/>:<Patch routes={routes} design={design} issues={issues} edit={edit} open={openRecord} setState={(fx,state)=>upsert("fixtures",{...fx,state})} historyAdd={historyAdd}/>}
  <input type="file" hidden ref={file} accept=".json,application/json" onChange={importFile}/>
