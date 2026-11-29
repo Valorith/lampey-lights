@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
 import {mkdtemp, readFile, readdir, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -81,7 +82,33 @@ try {
   assert.deepEqual(saved.design.fixtures.map(f => f.id), design.fixtures.map(f => f.id));
   const projects = await (await request("/api/projects")).json();
   assert.ok(projects.some(row => row.id === legacyId) && projects.some(row => row.id === "new-show"));
-  console.log("Sites worker served the planner, client script and model, upgraded a legacy design, and saved a new show.");
+
+  // Shared Light-O-Rama show: upload a file in parts, publish, read back, reject a stale edit, clear.
+  const showApi = "/api/shows";
+  const bytes = Buffer.from("Light-O-Rama sequence ".repeat(4000));
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const half = Math.ceil(bytes.length / 2);
+  const manifest = {name: "Winter", sequences: [{fileName: "A.loredit", enc: "json", hash, parts: 2, size: bytes.length}], audio: []};
+  const publish = (body, expected) => request(showApi + "?project=new-show", {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}, expected);
+  assert.equal((await (await request(showApi + "?project=new-show")).json()).version, 0);
+  await request(`${showApi}?blob=${hash}&part=0&parts=2`, {method: "PUT", body: bytes.subarray(0, half).toString("base64")});
+  await publish({manifest, showId: "show-1", baseVersion: 0}, 409);
+  await request(`${showApi}?blob=${hash}&part=1&parts=2`, {method: "PUT", body: bytes.subarray(half).toString("base64")});
+  const have = (await (await request(showApi, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({hashes: [hash]})})).json()).have;
+  assert.deepEqual(have[hash].sort(), [0, 1]);
+  assert.equal((await (await publish({manifest, showId: "show-1", baseVersion: 0})).json()).version, 1);
+  const sharedShow = await (await request(showApi + "?project=new-show")).json();
+  assert.equal(sharedShow.version, 1);
+  assert.deepEqual(sharedShow.manifest.sequences, manifest.sequences);
+  const parts = await Promise.all([0, 1].map(async part => Buffer.from(await (await request(`${showApi}?blob=${hash}&part=${part}`)).text(), "base64")));
+  assert.deepEqual(Buffer.concat(parts), bytes, "Shared show file did not round-trip");
+  await publish({manifest: {...manifest, name: "Stale"}, showId: "show-1", baseVersion: 0}, 409);
+  assert.equal((await (await publish({manifest: {...manifest, name: "Spring"}, showId: "show-2", baseVersion: 0, force: true})).json()).version, 2);
+  assert.equal((await (await request(showApi + "?project=new-show&head=1")).json()).name, "Spring");
+  await request(showApi + "?project=new-show", {method: "DELETE"});
+  const cleared = await (await request(showApi + "?project=new-show")).json();
+  assert.ok(cleared.cleared && cleared.manifest === null && cleared.version === 3);
+  console.log("Sites worker served the planner, client script and model, upgraded a legacy design, saved a new show, and shared a Light-O-Rama show.");
 } finally {
   try { await worker?.stop(); }
   finally { await rm(state, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}); }

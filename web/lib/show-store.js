@@ -2,10 +2,12 @@
 // Keeps multi-megabyte .loredit / .mp3 assets out of D1's 900 KB design document limit.
 
 const DB_NAME="lampey.lor.shows.v1";
-const DB_VERSION=1;
+const DB_VERSION=2;
 const STORE_SHOWS="shows";
 const STORE_SEQS="sequences";
 const STORE_AUDIO="audio";
+// Shared-show files by content hash, and the last shared manifest per project.
+const STORE_BLOBS="blobs";
 
 function openDb(){
  return new Promise((resolve,reject)=>{
@@ -16,6 +18,7 @@ function openDb(){
    if(!db.objectStoreNames.contains(STORE_SHOWS))db.createObjectStore(STORE_SHOWS,{keyPath:"id"});
    if(!db.objectStoreNames.contains(STORE_SEQS))db.createObjectStore(STORE_SEQS,{keyPath:"key"});
    if(!db.objectStoreNames.contains(STORE_AUDIO))db.createObjectStore(STORE_AUDIO,{keyPath:"key"});
+   if(!db.objectStoreNames.contains(STORE_BLOBS))db.createObjectStore(STORE_BLOBS,{keyPath:"hash"});
   };
   req.onsuccess=()=>resolve(req.result);
   req.onerror=()=>reject(req.error);
@@ -124,4 +127,29 @@ export async function clearWorkspaceShow(showId){
   await txDone(tx);
   db.close();
  }catch{}
+}
+
+export async function getCachedBlob(hash){
+ try{const db=await openDb();const rec=await reqPromise(db.transaction([STORE_BLOBS],"readonly").objectStore(STORE_BLOBS).get(hash));db.close();return rec?.bytes||null}catch{return null}
+}
+
+export async function putCachedBlob(hash,bytes){
+ try{const db=await openDb();const tx=db.transaction([STORE_BLOBS],"readwrite");tx.objectStore(STORE_BLOBS).put({hash,bytes,used:Date.now()});await txDone(tx);db.close()}catch{}
+}
+
+// Keep only the files a shared manifest still names.
+export async function pruneCachedBlobs(keep){
+ try{
+  const db=await openDb();const tx=db.transaction([STORE_BLOBS],"readwrite"),store=tx.objectStore(STORE_BLOBS);
+  for(const hash of await reqPromise(store.getAllKeys()))if(!keep.has(hash))store.delete(hash);
+  await txDone(tx);db.close();
+ }catch{}
+}
+
+export async function getSharedCopy(project){
+ try{const db=await openDb();const rec=await reqPromise(db.transaction([STORE_SHOWS],"readonly").objectStore(STORE_SHOWS).get("shared:"+project));db.close();return rec||null}catch{return null}
+}
+
+export async function putSharedCopy(project,copy){
+ try{const db=await openDb();const tx=db.transaction([STORE_SHOWS],"readwrite");tx.objectStore(STORE_SHOWS).put({...copy,id:"shared:"+project});await txDone(tx);db.close()}catch{}
 }

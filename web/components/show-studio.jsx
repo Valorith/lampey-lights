@@ -54,7 +54,9 @@ const TOOLS=[
  {id:"chase",label:"Chase"}
 ];
 
-export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenMatrix,toast}){
+const shareText={loading:"Loading…",saving:"Saving…",saved:"Shared",offline:"Offline",error:"Not shared"};
+
+export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenMatrix,toast,confirm}){
  const fileInput=useRef(null);
  const folderInput=useRef(null);
  const previewDockRef=useRef(null);
@@ -162,12 +164,31 @@ export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenM
   return {kind:tool,intensity,color:color1,color2};
  }
 
- async function handleFiles(fileList){
+ // Loading a different show replaces it for everyone, so ask first.
+ function handleFiles(fileList){
+  const files=Array.from(fileList||[]);
+  const incoming=files.find(f=>/\.(zip|lss)$/i.test(f.name));
+  const current=lor.show?.name||(lor.sequences.length?"the current show":"");
+  if(!incoming||!current||!confirm){importFiles(files);return}
+  confirm({title:`Replace “${current}” for everyone?`,
+   detail:`Loading ${incoming.name} replaces the shared show (${lor.sequences.length} sequences) for everyone who opens Lampey Lights. Unsaved changes to it will be lost.`,
+   label:"Replace show",icon:"upload",action:()=>importFiles(files)});
+ }
+ function clearShow(){
+  const name=lor.show?.name||"the show";
+  const run=()=>lor.clearShow().then(()=>toast("Cleared "+name,{kind:"success"}),err=>toast(err?.message||"Could not clear the show",{kind:"error"}));
+  if(!confirm){run();return}
+  confirm({title:`Clear “${name}” for everyone?`,detail:"The shared show is removed for everyone who opens Lampey Lights.",label:"Clear show",icon:"trash",action:run});
+ }
+ useEffect(()=>{if(lor.notice)toast(lor.notice.text)},[lor.notice,toast]);
+
+ async function importFiles(fileList){
   try{
    const res=await lor.importFiles(fileList);
    if(!res)return;
    if(res.kind==="zip"||res.kind==="folder"){
     toast(`Loaded ${res.show?.name||"show"} · ${res.count} sequences · ${res.audio} audio`,{kind:"success"});
+    if(res.shared===false)toast("Saved in this browser only. Sharing failed.",{kind:"error"});
    }else{
     toast(`Imported ${res.count} sequence${res.count===1?"":"s"}${res.audio?` · ${res.audio} audio`:""}`,{kind:"success"});
    }
@@ -394,8 +415,8 @@ export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenM
    <div className={"showBody"+(sidebarOpen?"":" noSide")}>
     {sidebarOpen&&<aside className="showSide">
      <div className="sideHead">
-      <div><strong>{lor.show?.name||"Show"}</strong><small>{lor.sequences.length} sequences · {lor.audioBlobs.size} audio</small></div>
-      <Tool n="trash" label="Clear loaded show" className="dangerTool" action={lor.clearShow}/>
+      <div><strong>{lor.show?.name||"Show"}</strong><small>{lor.sequences.length} sequences · {lor.audioBlobs.size} audio · <span className={"shareState "+lor.shareState}>{shareText[lor.shareState]}</span></small></div>
+      <Tool n="trash" label="Clear show for everyone" className="dangerTool" action={clearShow}/>
      </div>
      <div className="playlistWrap">
       {playlistSections.map(([secKey,label,list])=><div key={secKey} className="playSec">

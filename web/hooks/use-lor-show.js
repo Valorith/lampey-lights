@@ -3,7 +3,12 @@ import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {basename,loadLorZip,parseLoredit,parseLss} from "../lib/lor-format";
 import {applyChannelTool,applyChaseTool,evaluateSequenceFrame} from "../lib/lor-engine";
 import {createLorSerialManager,webSerialSupported} from "../lib/lor-serial";
-import {clearWorkspaceShow,loadWorkspaceShow,saveSequenceToDb,saveShowMetaToDb,saveWorkspaceShow} from "../lib/show-store";
+import {clearWorkspaceShow,getSharedCopy,loadWorkspaceShow,pruneCachedBlobs,putSharedCopy,saveSequenceToDb,saveShowMetaToDb,saveWorkspaceShow} from "../lib/show-store";
+import {clearShared,fetchShared,knownFiles,loadShared,publishShared} from "../lib/show-sync";
+import {manifestFiles} from "../lib/show-share";
+
+const newShowId=()=>crypto.randomUUID();
+const pct=f=>Math.round(f*100);
 
 // Compute compact ~1600-bin waveform peak envelope from an MP3/WAV buffer.
 async function decodeWaveform(bytes){
@@ -48,6 +53,9 @@ export function useLorShow(projectId,onFramePaint){
  const [controlLights,setControlLights]=useState(false);
  const [dirtyFiles,setDirtyFiles]=useState(()=>new Set());
  const [historyFlags,setHistoryFlags]=useState({canUndo:false,canRedo:false});
+ // Sharing: "loading" | "saving" | "saved" | "offline" | "error". `notice` reports changes made elsewhere.
+ const [shareState,setShareState]=useState("loading");
+ const [notice,setNotice]=useState(null);
 
  const frameRef=useRef(null);
  const audioEl=useRef(null);
@@ -119,20 +127,152 @@ export function useLorShow(projectId,onFramePaint){
   syncHistory(fileName);
  },[syncHistory]);
 
- // Load saved show from IndexedDB for current workspace project.
- useEffect(()=>{
-  let cancelled=false;
+ // ---- Shared show: everyone who opens the project sees the show stored in D1.
+ const shared=useRef({version:0,showId:""});
+ const latest=useRef({show:null,sequences:[],audioBlobs:new Map()});
+ useEffect(()=>{latest.current={show,sequences,audioBlobs}},[show,sequences,audioBlobs]);
+ // Local edits not yet shared: sequence file names, audio keys and show settings.
+ const changed=useRef({files:new Set(),audio:new Set(),meta:false});
+ const syncing=useRef(false),again=useRef(false),syncTimer=useRef(0),busyRef=useRef(false),playingRef=useRef(false),activeFileRef=useRef("");
+ useEffect(()=>{busyRef.current=!!busy},[busy]);
+ useEffect(()=>{playingRef.current=playing},[playing]);
+ useEffect(()=>{activeFileRef.current=activeFile},[activeFile]);
+ const pending=()=>changed.current.files.size>0||changed.current.audio.size>0||changed.current.meta;
+ const resetChanges=()=>{changed.current={files:new Set(),audio:new Set(),meta:false}};
+
+ // Put a loaded show on screen. A refresh of the same show keeps the open sequence and playhead.
+ const apply=useCallback((data,keep)=>{
+  latest.current=data;
+  setShow(data.show);setSequences(data.sequences);setAudioBlobs(data.audioBlobs);
+  if(keep&&data.sequences.some(s=>s.fileName===activeFileRef.current))return;
+  selectFile(data.show?.sections?.musical?.[0]?.name||data.sequences[0]?.fileName||"");
+ },[selectFile]);
+ const empty=useCallback(()=>{
+  setPlaying(false);latest.current={show:null,sequences:[],audioBlobs:new Map()};
+  setShow(null);setSequences([]);setAudioBlobs(new Map());setActiveFile("");setCurrentCs(0);frameRef.current=null;
+ },[]);
+ const remember=useCallback((key,manifest,version)=>{
+  putSharedCopy(key,{manifest,version});
+  pruneCachedBlobs(new Set(manifestFiles(manifest).map(f=>f.hash)));
+ },[]);
+ const pushRef=useRef(null);
+
+ // Load (or refresh) the shared show. On first open with no server, fall back to this browser's copy.
+ const pull=useCallback(async({initial=false}={})=>{
   const key=projectId||"default";
-  loadWorkspaceShow(key).then(saved=>{
-   if(cancelled||!saved)return;
-   setShow(saved.show);
-   setSequences(saved.sequences);
-   setAudioBlobs(saved.audioBlobs);
-   const first=saved.show?.sections?.musical?.[0]?.name||saved.sequences[0]?.fileName||"";
-   selectFile(first);
-  });
-  return()=>{cancelled=true};
- },[projectId,selectFile]);
+  let remote;
+  try{remote=await fetchShared(key)}catch{
+   if(initial){
+    const copy=await getSharedCopy(key);
+    let data=null;
+    if(copy?.manifest)data=await loadShared(copy.manifest).catch(()=>null);
+    data??=await loadWorkspaceShow(key);
+    if(data)apply(data,false);
+   }
+   setShareState("offline");return;
+  }
+  if(!initial&&remote.version===shared.current.version)return;
+  const sameShow=!!remote.showId&&remote.showId===shared.current.showId;
+  if(!remote.manifest){
+   shared.current={version:remote.version,showId:""};
+   if(remote.cleared||!initial){
+    // Cleared for everyone: drop any copy this browser still holds.
+    if(!initial&&latest.current.show)setNotice({id:Date.now(),text:"The shared show was cleared"});
+    empty();clearWorkspaceShow(key);setShareState("saved");return;
+   }
+   // Never shared: share the show this browser already had.
+   const local=await loadWorkspaceShow(key);
+   if(local?.sequences?.length||local?.show){
+    apply(local,false);
+    changed.current={files:new Set(local.sequences.map(s=>s.fileName)),audio:new Set(local.audioBlobs.keys()),meta:true};
+    shared.current={version:remote.version,showId:newShowId()};
+    syncTimer.current=setTimeout(()=>pushRef.current?.(),50);
+   }else setShareState("saved");
+   return;
+  }
+  setShareState("loading");
+  const label="Loading "+(remote.name||"shared show");
+  if(initial)setBusy({label,progress:2});
+  try{
+   const data=await loadShared(remote.manifest,{known:knownFiles(latest.current.sequences,latest.current.audioBlobs),onProgress:f=>{if(initial)setBusy({label,progress:Math.max(2,pct(f))})}});
+   shared.current={version:remote.version,showId:remote.showId};
+   apply(data,sameShow);
+   if(!initial)setNotice({id:Date.now(),text:sameShow?"Show updated from another browser":"Another browser loaded "+(remote.name||"a new show")});
+   remember(key,remote.manifest,remote.version);
+   setShareState("saved");
+  }catch{setShareState("error")}
+  finally{if(initial)setBusy(null)}
+ },[projectId,apply,empty,remember]);
+
+ // Share local edits. If someone else saved first, keep their changes to other files and retry.
+ const push=useCallback(async({progress=false,force=false}={})=>{
+  clearTimeout(syncTimer.current);
+  if(syncing.current){again.current=true;return true}
+  syncing.current=true;setShareState("saving");
+  const key=projectId||"default";
+  try{
+   for(let attempt=0;attempt<4;attempt++){
+    const mine=changed.current;resetChanges();
+    const res=await publishShared(key,latest.current,{baseVersion:Math.max(0,shared.current.version),showId:shared.current.showId||newShowId(),force,
+     onProgress:progress?f=>setBusy({label:"Sharing show",progress:pct(f)}):undefined});
+    if(!res.conflict){
+     shared.current={version:res.version,showId:res.showId};remember(key,res.manifest,res.version);
+     setShareState(pending()?"saving":"saved");return true;
+    }
+    const remote=await fetchShared(key);
+    if(!remote.manifest||remote.showId!==shared.current.showId){
+     // The show was replaced or cleared elsewhere; that change wins.
+     resetChanges();shared.current={version:-1,showId:""};await pull();
+     setNotice({id:Date.now(),text:"Your edits were not shared: another browser "+(remote.manifest?"loaded "+remote.name:"cleared the show")});
+     return false;
+    }
+    const theirs=await loadShared(remote.manifest,{known:knownFiles(latest.current.sequences,latest.current.audioBlobs)});
+    // Edits made while merging stay pending on top of the merge.
+    for(const f of mine.files)changed.current.files.add(f);
+    for(const a of mine.audio)changed.current.audio.add(a);
+    changed.current.meta||=mine.meta;
+    const now=changed.current,ours=latest.current,ourSeq=new Map(ours.sequences.map(s=>[s.fileName,s]));
+    const seqs=theirs.sequences.map(s=>now.files.has(s.fileName)&&ourSeq.has(s.fileName)?ourSeq.get(s.fileName):s);
+    for(const s of ours.sequences)if(now.files.has(s.fileName)&&!seqs.some(x=>x.fileName===s.fileName))seqs.push(s);
+    const audio=new Map(theirs.audioBlobs);for(const k of now.audio)if(ours.audioBlobs.has(k))audio.set(k,ours.audioBlobs.get(k));
+    shared.current={version:remote.version,showId:remote.showId};
+    apply({show:now.meta?ours.show:theirs.show,sequences:seqs,audioBlobs:audio},true);
+   }
+   setShareState("error");return false;
+  }catch{
+   setShareState("error");return false;
+  }finally{
+   syncing.current=false;if(progress)setBusy(null);
+   const retry=again.current||pending();again.current=false;
+   if(retry&&pending())syncTimer.current=setTimeout(()=>pushRef.current?.(),1500);
+  }
+ },[projectId,pull,apply,remember]);
+ useEffect(()=>{pushRef.current=push},[push]);
+ const markChanged=useCallback(({file,meta}={})=>{
+  if(file)changed.current.files.add(file);
+  if(meta)changed.current.meta=true;
+  clearTimeout(syncTimer.current);syncTimer.current=setTimeout(()=>pushRef.current?.(),1500);
+ },[]);
+
+ useEffect(()=>{
+  shared.current={version:0,showId:""};resetChanges();
+  Promise.resolve().then(()=>pull({initial:true}));
+  return()=>clearTimeout(syncTimer.current);
+ },[pull]);
+
+ // Pick up changes from other browsers while this one is idle.
+ const pullRef=useRef(pull);
+ useEffect(()=>{pullRef.current=pull},[pull]);
+ useEffect(()=>{
+  const key=projectId||"default";
+  const check=async()=>{
+   if(document.visibilityState!=="visible"||syncing.current||busyRef.current||playingRef.current||pending())return;
+   try{const head=await fetchShared(key,{headOnly:true});if(head.version!==shared.current.version)pullRef.current()}catch{setShareState("offline")}
+  };
+  const timer=setInterval(check,20000);
+  window.addEventListener("focus",check);document.addEventListener("visibilitychange",check);
+  return()=>{clearInterval(timer);window.removeEventListener("focus",check);document.removeEventListener("visibilitychange",check)};
+ },[projectId]);
 
  // Evaluate frame at timestamp `cs` and optionally stream to connected USB-RS485 controllers.
  const evaluateAt=useCallback((seq,cs,forceSerial=false)=>{
@@ -266,6 +406,13 @@ export function useLorShow(projectId,onFramePaint){
   if(controlLights)serialRef.current?.allOff(unitsByNetwork);
  },[scrub,controlLights,unitsByNetwork]);
 
+ // Replace the shared show for everyone with a newly loaded one (confirmed in the UI first).
+ const share=useCallback(async data=>{
+  latest.current=data;resetChanges();
+  shared.current={version:shared.current.version,showId:newShowId()};
+  return push({progress:true,force:true});
+ },[push]);
+
  // Import a full LOR .zip backup, an uncompressed folder, OR individual .loredit/.lms/.las/.lorprev/.lss/.mp3 files.
  const importFiles=useCallback(async fileList=>{
   const files=Array.from(fileList||[]);
@@ -285,9 +432,9 @@ export function useLorShow(projectId,onFramePaint){
     const first=loaded.show.sections?.musical?.[0]?.name||loaded.sequences[0]?.fileName||"";
     selectFile(first);
     setDirtyFiles(new Set());
-    setBusy({label:"Saving to local browser storage…",progress:95});
     await saveWorkspaceShow(key,loaded).catch(()=>{});
-    return {kind:"zip",show:loaded.show,count:loaded.sequences.length,audio:loaded.audioBlobs.size};
+    const ok=await share(loaded);
+    return {kind:"zip",show:loaded.show,count:loaded.sequences.length,audio:loaded.audioBlobs.size,shared:ok};
    }finally{
     setBusy(null);
    }
@@ -345,17 +492,30 @@ export function useLorShow(projectId,onFramePaint){
    if(!nextShow&&nextSeqs.length){
     nextShow={name:"Imported Show",fileName:"Show.lss",format:"s6",sections:{startup:[],background:[],musical:nextSeqs.map(s=>({path:s.fileName,name:s.fileName})),animation:[],shutdown:[]}};
    }
+   const replacing=loadedLss||!show;
    setShow(nextShow);setSequences(nextSeqs);setAudioBlobs(nextAudio);
    const preferred=loadedLss&&nextShow?.sections?.musical?.[0]?.name
     ?nextSeqs.find(s=>s.fileName.toLowerCase()===nextShow.sections.musical[0].name.toLowerCase())?.fileName
     :null;
    if(preferred||lastSeqName)selectFile(preferred||lastSeqName);
-   if(nextShow)await saveWorkspaceShow(key,{show:nextShow,sequences:nextSeqs,audioBlobs:nextAudio}).catch(()=>{});
-   return {kind:loadedLss?"folder":"files",show:nextShow,count:addedSeq,audio:addedAudio};
+   const next={show:nextShow,sequences:nextSeqs,audioBlobs:nextAudio};
+   if(nextShow)await saveWorkspaceShow(key,next).catch(()=>{});
+   let ok;
+   if(replacing)ok=await share(next);
+   else{
+    // Added files join the shared show like any other edit.
+    latest.current=next;
+    for(const f of seqFiles)changed.current.files.add(basename(f.name));
+    for(const s of nextSeqs)if(!sequences.includes(s))changed.current.files.add(s.fileName);
+    for(const k of nextAudio.keys())if(!audioBlobs.has(k))changed.current.audio.add(k);
+    changed.current.meta=true;
+    ok=await push({progress:true});
+   }
+   return {kind:loadedLss?"folder":"files",show:nextShow,count:addedSeq,audio:addedAudio,shared:ok};
   }finally{
    setBusy(null);
   }
- },[projectId,show,sequences,audioBlobs,selectFile]);
+ },[projectId,show,sequences,audioBlobs,selectFile,share,push]);
 
  // Mutate active sequence with Undo/Redo + IndexedDB persistence.
  const commitSequence=useCallback(updater=>{
@@ -372,7 +532,8 @@ export function useLorShow(projectId,onFramePaint){
   evaluateAt(next,currentCsRef.current,true);
   setFrameTick(v=>v+1);
   saveSequenceToDb(projectId||"default",next).catch(()=>{});
- },[activeSeq,projectId,evaluateAt,syncHistory]);
+  markChanged({file:key});
+ },[activeSeq,projectId,evaluateAt,syncHistory,markChanged]);
 
  const undoSeq=useCallback(()=>{
   if(!activeSeq)return;
@@ -387,7 +548,8 @@ export function useLorShow(projectId,onFramePaint){
   evaluateAt(prev,currentCsRef.current,true);
   setFrameTick(v=>v+1);
   saveSequenceToDb(projectId||"default",prev).catch(()=>{});
- },[activeSeq,projectId,evaluateAt,syncHistory]);
+  markChanged({file:key});
+ },[activeSeq,projectId,evaluateAt,syncHistory,markChanged]);
 
  const redoSeq=useCallback(()=>{
   if(!activeSeq)return;
@@ -402,7 +564,8 @@ export function useLorShow(projectId,onFramePaint){
   evaluateAt(next,currentCsRef.current,true);
   setFrameTick(v=>v+1);
   saveSequenceToDb(projectId||"default",next).catch(()=>{});
- },[activeSeq,projectId,evaluateAt,syncHistory]);
+  markChanged({file:key});
+ },[activeSeq,projectId,evaluateAt,syncHistory,markChanged]);
 
  const applyEditBox=useCallback((rows,{r0,r1,cs0,cs1},tool)=>{
   const targets=rows.slice(r0,r1+1).map(p=>p.id);
@@ -435,13 +598,19 @@ export function useLorShow(projectId,onFramePaint){
    if(next)saveShowMetaToDb(projectId||"default",next).catch(()=>{});
    return next;
   });
- },[projectId]);
+  markChanged({meta:true});
+ },[projectId,markChanged]);
 
  const clearShow=useCallback(async()=>{
   setPlaying(false);
-  setShow(null);setSequences([]);setAudioBlobs(new Map());setActiveFile("");setCurrentCs(0);frameRef.current=null;
-  await clearWorkspaceShow(projectId||"default");
- },[projectId]);
+  const key=projectId||"default";
+  // Clears the shared show for everyone (confirmed in the UI first).
+  clearTimeout(syncTimer.current);resetChanges();
+  const res=await clearShared(key);
+  shared.current={version:res.version,showId:""};
+  empty();setShareState("saved");
+  await clearWorkspaceShow(key);
+ },[projectId,empty]);
 
  const connectSerial=useCallback(opts=>getSerial().connect(opts),[getSerial]);
  const disconnectSerial=useCallback(id=>getSerial().disconnect(id),[getSerial]);
@@ -464,7 +633,7 @@ export function useLorShow(projectId,onFramePaint){
   canUndo:historyFlags.canUndo,
   canRedo:historyFlags.canRedo,
   scrub,stop,importFiles,commitSequence,undoSeq,redoSeq,applyEditBox,addTimingMark,
-  updateShow,clearShow,unitsByNetwork,
+  updateShow,clearShow,unitsByNetwork,shareState,notice,
   serialSupported:webSerialSupported(),serialLinks,controlLights,setControlLights,
   connectSerial,disconnectSerial,updateSerial,allLightsOff,testUnit
  };

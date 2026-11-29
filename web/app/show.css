@@ -118,3 +118,4 @@
  .showSide{max-height:200px;border-right:0;border-bottom:1px solid var(--line)}
  .hwConnect{grid-template-columns:1fr 1fr}
 }
+.shareState.error,.shareState.offline{color:#ff9d8f}
