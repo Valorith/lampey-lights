@@ -119,3 +119,13 @@
  .hwConnect{grid-template-columns:1fr 1fr}
 }
 .shareState.error,.shareState.offline{color:#ff9d8f}
+.syncCard{display:grid;gap:8px;margin:0 0 14px;padding:14px;border:1px solid var(--amber);border-radius:12px;background:var(--amber-wash)}
+.syncCard small{color:var(--muted)}
+.syncCounts{display:flex;flex-wrap:wrap;gap:6px}
+.syncChip{display:inline-flex;gap:4px;align-items:center;padding:1px 8px;border-radius:99px;font-size:11.5px;background:#ffffff12;margin-right:6px}
+.syncChip.add{color:#9be7b4}.syncChip.unpatch,.syncChip.orphan{color:#ffb38f}.syncChip.repatch,.syncChip.rename{color:#9fc3ff}
+.syncList ul{margin:6px 0 0;padding:0;list-style:none;max-height:220px;overflow:auto;font-size:12.5px}
+.syncList li{padding:3px 0}.syncList li small{color:var(--muted)}
+.syncOpts{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px}
+.syncOpts label{display:flex;gap:6px;align-items:center}
+.syncCard>button{justify-self:start}

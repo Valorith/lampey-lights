@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {importPreviewToDesign,serializeLoredit,serializeLss} from "../lib/lor-format";
+import {hasLinkedFixtures,sharedPreview,syncPreviewToDesign} from "../lib/lor-sync.js";
 import {MOTION_GENERATORS,bindFixtureToProp,evaluateSequenceFrame,formatMotionSettings,resolveFixtureBindings} from "../lib/lor-engine";
 import {exportFseqV2} from "../lib/lor-serial";
 import {LorPreviewCanvas} from "./lor-preview-canvas";
@@ -75,6 +76,7 @@ export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenM
  const [selection,setSelection]=useState(null);
  const [hwOpen,setHwOpen]=useState(false);
  const [apply3dOpen,setApply3dOpen]=useState(false);
+ const [syncRename,setSyncRename]=useState(true),[syncPlace,setSyncPlace]=useState(false);
  const [sidebarOpen,setSidebarOpen]=useState(true);
  const [previewH,setPreviewH]=usePref("showPreviewH",300);
  const [theater,setTheater]=useState(false);
@@ -114,6 +116,11 @@ export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenM
  const bindings=useMemo(()=>seq?resolveFixtureBindings(design,seq):new Map(),[design,seq]);
  const placedFixtures=useMemo(()=>(design?.fixtures||[]).filter(f=>f.points?.length>0),[design]);
  const matchedPlacedCount=useMemo(()=>placedFixtures.filter(f=>bindings.get(f.id)?.prop).length,[placedFixtures,bindings]);
+ // What "Update from this show" would change, worked out only while the apply dialog is open.
+ // The update follows the preview most sequences share, so an older one left in a single sequence
+ // (for example a shutdown sequence) can't unpatch the rest of the show.
+ const showPreview=useMemo(()=>sharedPreview(lor.sequences),[lor.sequences]);
+ const syncPlan=useMemo(()=>apply3dOpen&&showPreview&&hasLinkedFixtures(design)?syncPreviewToDesign(showPreview,design,{rename:syncRename,placeNew:syncPlace,groundAt}):null,[apply3dOpen,showPreview,design,syncRename,syncPlace,groundAt]);
 
  // Set folder-picker attributes via DOM ref for warning-free cross-browser support.
  useEffect(()=>{
@@ -197,7 +204,21 @@ export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenM
   }
  }
 
- function applyPreviewTo3D({placeIn3D,replaceFixtures,replaceControllers,targetTab}){
+ // Replacing fixtures discards every 3D placement, so it asks first when anything is placed.
+ function applyPreviewTo3D(opts){
+  const placed=design.fixtures.filter(f=>f.points?.length).length;
+  if(!opts.replaceFixtures||!placed){runApply(opts);return}
+  if(!confirm)return;
+  confirm({title:`Replace all ${design.fixtures.length} lights?`,detail:`This discards the 3D placement of ${placed} lights and rebuilds them from the LOR preview. To keep placements, use Update from this show instead. Undo restores the old design.`,label:"Replace lights",icon:"trash",action:()=>runApply(opts)});
+ }
+ // Update linked fixtures in place from the loaded show: new channels, names and props; placements untouched.
+ function syncFromShow(){
+  if(!syncPlan)return;
+  onImportDesign(syncPlan.design);setApply3dOpen(false);
+  const c=syncPlan.counts;
+  toast(`Updated from ${showPreview.name}: ${c.add} added · ${c.repatch} repatched · ${c.unpatch} unpatched${c.rename?` · ${c.rename} renamed`:""}`,{kind:"success"});
+ }
+ function runApply({placeIn3D,replaceFixtures,replaceControllers,targetTab}){
   if(!seq?.preview)return;
   const res=importPreviewToDesign(seq.preview,design,{placeIn3D,replaceFixtures,replaceControllers,groundAt});
   onImportDesign(res.design);
@@ -528,11 +549,22 @@ export function ShowStudio({lor,design,groundAt,onImportDesign,onWatch3D,onOpenM
      </div>
     </div>
 
+    {syncPlan&&<div className="syncCard">
+     <strong>Update from this show <small>· {showPreview.name} rev {showPreview.revision}</small></strong>
+     <div className="syncCounts">{[["add","added"],["repatch","repatched"],["unpatch","unpatched"],["rename","renamed"],["orphan","not in show"]].filter(([k])=>syncPlan.counts[k]).map(([k,label])=><span key={k} className={"syncChip "+k}><b>{syncPlan.counts[k]}</b> {label}</span>)}{!syncPlan.changes.length&&<span className="syncChip">Already up to date</span>}</div>
+     {syncPlan.changes.length>0&&<details className="syncList"><summary>Show changes</summary><ul>{syncPlan.changes.map((c,i)=><li key={i}><span className={"syncChip "+c.kind}>{c.kind}</span>{c.name} <small>{c.detail}</small></li>)}</ul></details>}
+     <div className="syncOpts">
+      <label><input type="checkbox" checked={syncRename} onChange={e=>setSyncRename(e.target.checked)}/>Use LOR names</label>
+      <label><input type="checkbox" checked={syncPlace} onChange={e=>setSyncPlace(e.target.checked)}/>Place new props on the house</label>
+     </div>
+     <button className="primary" disabled={!syncPlan.changes.length} onClick={syncFromShow}><I n="check" size={14}/>Update lights</button>
+    </div>}
+
     <div className="apply3dGrid">
      <div className="apply3dCard">
       <strong>Replace 3D &amp; Matrix with LOR show</strong>
       <small>Replaces sample boxes &amp; fixtures with the exact LOR networks, controllers, output labels, and projected 3D props.</small>
-      <button className="primary" onClick={()=>applyPreviewTo3D({placeIn3D:true,replaceFixtures:true,replaceControllers:true,targetTab:"Layout"})}><I n="sparkles" size={14}/>Apply Full Show to 3D</button>
+      <button className={syncPlan?"":"primary"} onClick={()=>applyPreviewTo3D({placeIn3D:true,replaceFixtures:true,replaceControllers:true,targetTab:"Layout"})}><I n="sparkles" size={14}/>Apply Full Show to 3D</button>
      </div>
      <div className="apply3dCard">
       <strong>Merge missing LOR props into 3D</strong>
