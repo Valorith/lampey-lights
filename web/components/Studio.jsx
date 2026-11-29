@@ -146,30 +146,30 @@ export default function Studio(){
  function net(n){dlg({kind:"network",v:n||defaultNet(),existing:!!n})}
  function box(d,netId){dlg({kind:"device",v:d||defaultDevice(netId||design.networks[0]?.id),existing:!!d})}
  function openRecord(v){const fx=design.fixtures.find(x=>x.id===v),d=design.devices.find(x=>x.id===v),n=design.networks.find(x=>x.id===v);if(fx)edit(fx);else if(d)box(d);else if(n)net(n)}
- function cableForm(v,existing=false){setWiring(true);dlg({kind:"cable",v:routes?.editableCable(v,design)??v,existing})}
+ function cableForm(v,existing=false){dlg({kind:"cable",v:routes?.editableCable(v,design)??v,existing})}
  function plantLights(plant,fixture){dlg({kind:"dress",v:fixture||{...defaultFixture(),name:plant.name+" lights",zone:"Front yard",plant:plant.id,endPlant:plant.id,dressing:["deciduous","birch","winterberry"].includes(plant.kind)?"pendant":"wrap",branchA:0,branchB:4,drop:.8,turns:5,count:60,mount:"",points:[]}})}
  function placeEquipment(model){
   const m=hardware[model],protocol=m.net.includes("sacn")&&(!m.ports||m.net.length===1)?"sacn":m.net.includes("elor")?"elor":m.net[0];
   const n=design.networks.find(n=>n.protocol===protocol)||{...defaultNet(),protocol,name:protocol==="sacn"?"Show LAN":protocol==="lor"?"Regular":"Enhanced LOR",speed:protocol==="sacn"?0:protocol==="lor"?57600:500000,source:protocol==="sacn"?"Ethernet interface":"USB485-HS"};
-  setWiring(true);begin({...defaultDevice(n.id),model,name:m.name,newNetwork:n},"box")
+  begin({...defaultDevice(n.id),model,name:m.name,newNetwork:n},"box")
  }
- function routeOutput(fx){const kind=fx.type==="ac"||fx.type==="relay"?"power":fx.type==="pixel"||fx.type==="rgbw"?"pixel":"dc";const cable={...defaultCable(kind),name:(d.name+" · "+fx.name).slice(0,160),from:"d/"+d.id,to:"f/"+fx.id,output:fx.port};setWiring(true);begin(cable,"cable")}
+ function routeOutput(fx){const kind=fx.type==="ac"||fx.type==="relay"?"power":fx.type==="pixel"||fx.type==="rgbw"?"pixel":"dc";const cable={...defaultCable(kind),name:(d.name+" · "+fx.name).slice(0,160),from:"d/"+d.id,to:"f/"+fx.id,output:fx.port};begin(cable,"cable")}
  function routeDataLink(box,parentBox){
   const existing=design.cables.find(x=>[x.from,x.to].includes("d/"+box.id)&&[x.from,x.to].includes("d/"+parentBox.id));
-  if(existing){setWiring(true);pick(existing.id);close();return}
+  if(existing){pick(existing.id);close();return}
   const network=design.networks.find(n=>n.id===box.net);
   const kind=dataCableKind(box,network);
   const cable={...defaultCable(kind),name:(parentBox.name+" → "+box.name).slice(0,160),from:"d/"+parentBox.id,to:"d/"+box.id};
-  setWiring(true);begin(cable,"cable");
+  begin(cable,"cable");
  }
  function routeBoxCable(box,category){
   const network=design.networks.find(n=>n.id===box.net);
   const kind=category==="power"?(/^cmb/.test(box.model)?"dc":"power"):dataCableKind(box,network);
   const label=category==="power"?box.name+" power":box.name+" data";
   const cable={...defaultCable(kind),name:label.slice(0,160),from:"d/"+box.id,to:""};
-  setWiring(true);begin(cable,"cable");
+  begin(cable,"cable");
  }
- function focusCable(cord){setWiring(true);close();pick(cord.id)}
+ function focusCable(cord){close();pick(cord.id)}
  function anchor(x,y,z){const el=viewport.current?.querySelector(".boxPopover");if(!el)return;const area=viewport.current;el.style.left=Math.max(8,Math.min(area.clientWidth-el.offsetWidth-8,x+18))+"px";el.style.top=Math.max(8,Math.min(area.clientHeight-el.offsetHeight-8,y-el.offsetHeight*.65))+"px";el.style.setProperty("--pin-y",Math.max(10,Math.min(el.offsetHeight-10,y-el.offsetTop))+"px");el.style.visibility=z>1||z< -1?"hidden":"visible"}
  function placePlant(plant,point,repeatPlant=false){
   if(design.plants.length>=150&&!design.plants.some(row=>row.id===plant.id)){setError("This show already has 150 plantings.");return}
@@ -203,7 +203,7 @@ export default function Studio(){
   const yaw=pending.shape==="flood"?pending.yaw:turn??wallYaw(normal)??pending.yaw??0,row={...pending,mount:"",normal,points:[v],yaw};
   upsert("fixtures",row);pick(row.id);
   if(repeat||meta.shift)setPending({...pending,id:id(),name:seriesName(pending.name,design.fixtures.map(f=>f.name).concat(row.name))});else reset();return}
- if(mode==="box"){const {newNetwork,...row}=pending;if(newNetwork&&!design.networks.some(n=>n.id===newNetwork.id))store.change({...design,networks:[...design.networks,newNetwork],devices:[...design.devices,{...row,point:v,normal}]});else upsert("devices",{...row,point:v,normal});setWiring(true)}else if(pending){upsert("fixtures",{...pending,mount:"",normal,points:[v]});pick(pending.id)}reset()}
+ if(mode==="box"){const {newNetwork,...row}=pending;if(newNetwork&&!design.networks.some(n=>n.id===newNetwork.id))store.change({...design,networks:[...design.networks,newNetwork],devices:[...design.devices,{...row,point:v,normal}]});else upsert("devices",{...row,point:v,normal})}else if(pending){upsert("fixtures",{...pending,mount:"",normal,points:[v]});pick(pending.id)}reset()}
  function begin(row,method){if(sceneProp(design,row.id)?.row.locked){setError("Unlock this prop to move it.");return}close();setTab("Layout");setMobile(false);setSeries(false);setRepeat(false);setTurn(null);setPending(row);setDraft([]);setLift(0);draftNormals.current=[];setMode(method);setPlay(false);pick(row.id)}
  // Save a drawn strand. In a series the tool stays live with a fresh strand ready for the next one.
  function addStrand(points,normals,mount){
@@ -275,7 +275,7 @@ export default function Studio(){
   return pts.length?[0,1,2].map(k=>pts.reduce((n,q)=>n+q[k],0)/pts.length):null;
  }
  function frame(key){const point=key?centre(key):many?selectionCentre(design,selection):sel&&centre(sel);if(point)engine.current?.focus(point)}
- function select(key,group){reset();pick(key);setMobile(false);if(group==="devices"||group==="cables")setWiring(true)}
+ function select(key){reset();pick(key);setMobile(false)}
  function setVisible(group,rows,on){const ids=new Set(rows.map(r=>r.id));store.change({...design,[group]:design[group].map(v=>ids.has(v.id)?{...v,visible:on}:v)})}
  function duplicate(){
   if(f&&!f.plant){const copy={...f,locked:false,id:id(),name:(f.name+" copy").slice(0,160),device:"",autoCord:undefined};
@@ -434,7 +434,7 @@ export default function Studio(){
    </div>
    <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag to select · Shift adds":many?"Ctrl-drag to move · Arrows nudge":activeProp&&!activeProp.row.locked?"Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Click any wire to shape · Shift-drag to box select"}</span><span className="hintCtrl">Drag any wire dot to reshape · Double-click dot to remove</span></div>
   </section></main></div>
- {tab==="Layout"?null:tab==="Matrix"?<ChannelMatrix key={store.id} design={design} issues={issues} change={store.change} editBox={box} editFixture={edit} addBox={()=>design.networks.length?box():net()} notify={(message,error,undoable)=>toast(message,{kind:error?"error":"success",id:"matrix-patch",action:undoable?{label:"Undo",run:()=>{store.undo();settle()}}:null})}/>:tab==="Network"?<Network design={design} issues={issues} editNet={net} editBox={box} open={openRecord} locate={d=>{setWiring(true);begin(d,"box")}}/>:<Patch routes={routes} design={design} issues={issues} edit={edit} open={openRecord} setState={(fx,state)=>upsert("fixtures",{...fx,state})} historyAdd={historyAdd}/>}
+ {tab==="Layout"?null:tab==="Matrix"?<ChannelMatrix key={store.id} design={design} issues={issues} change={store.change} editBox={box} editFixture={edit} addBox={()=>design.networks.length?box():net()} notify={(message,error,undoable)=>toast(message,{kind:error?"error":"success",id:"matrix-patch",action:undoable?{label:"Undo",run:()=>{store.undo();settle()}}:null})}/>:tab==="Network"?<Network design={design} issues={issues} editNet={net} editBox={box} open={openRecord} locate={d=>{begin(d,"box")}}/>:<Patch routes={routes} design={design} issues={issues} edit={edit} open={openRecord} setState={(fx,state)=>upsert("fixtures",{...fx,state})} historyAdd={historyAdd}/>}
  <input type="file" hidden ref={file} accept=".json,application/json" onChange={importFile}/>
  {dialog?.kind==="palette"&&<CommandPalette items={palette()} close={close}/>}
  {dialog?.kind==="shortcuts"&&<Shortcuts close={close}/>}

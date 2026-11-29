@@ -614,12 +614,13 @@ export function createScene(host,events){
   const filter=state.wiringFilter||"all",matches=filter==="all"||cableGroup(c.kind)===filter;
   if(c.id===state.sel)return true;
   if(!matches)return false;
+  if(state.mode==="cable")return !c.inferred;
   const box=d.devices.some(x=>x.id===state.sel);
   return (state.wiring||box)&&((state.wiring&&!c.inferred)||connected(c,state.sel,d));
  }
  // All visible wires plus selected strands, with fitted routes and grab handles.
  function editableLines(){
-  const k=handleKey;if(k&&k.design===state.design&&k.sel===state.sel&&k.wiring===state.wiring&&k.filter===state.wiringFilter&&k.multi===state.multi&&k.wires===wires)return handleLines;
+  const k=handleKey;if(k&&k.design===state.design&&k.sel===state.sel&&k.wiring===state.wiring&&k.filter===state.wiringFilter&&k.mode===state.mode&&k.multi===state.multi&&k.wires===wires)return handleLines;
   const lines=[];
   if(state.design){
    for(const c of wires){if(!cableShown(c))continue;const edit=routes.editableCable(c,state.design),pts=cablePoints(edit,state.design);if(pts.length<2)continue;
@@ -631,7 +632,7 @@ export function createScene(host,events){
     const pts=f.points.map(p=>mountPoint(f,p)),path=fixturePath(f);
     lines.push({id:f.id,group:"fixtures",color:f.color,radius:.015,pts,path,handles:lineHandles(pts,path)})}
   }
-  handleKey={design:state.design,sel:state.sel,wiring:state.wiring,filter:state.wiringFilter,multi:state.multi,wires};handleLines=lines;return lines;
+  handleKey={design:state.design,sel:state.sel,wiring:state.wiring,filter:state.wiringFilter,mode:state.mode,multi:state.multi,wires};handleLines=lines;return lines;
  }
  // Lines whose handles are currently interactive on screen:
  // - Always the selected cable (no Ctrl required) or the strand in edit mode

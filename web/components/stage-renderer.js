@@ -148,7 +148,7 @@ export function stageRenderer(scene,pathFor){
  const projector=floodProjector();
  const plantObjects=new Map();
  const cabinetCache=new Map(),cabinetMaterial=new T.MeshStandardMaterial({vertexColors:true,roughness:.75});
- let visibilityKey=null,visibilitySel=null,visibilityWiring=null,visibilityFilter=null,pulseKey=null,selected=null,paths=[],pulseCount=0;
+ let visibilityKey=null,visibilitySel=null,visibilityWiring=null,visibilityFilter=null,visibilityMode=null,pulseKey=null,selected=null,paths=[],pulseCount=0;
  function setPreviewCable(id,raw,color,width=.04){
   disposeGroup(previewWire);
   const prevId=previewId;previewId=id||null;
@@ -227,10 +227,10 @@ export function stageRenderer(scene,pathFor){
     faces.push({a:p[j],b:p[k],c:p[l],day:tint?.getHexString(),night:tint?.multiplyScalar(.42).getHexString(),material:o.material,object:o,wiring:root===wires,glow:glow?(glow.getX(j)+glow.getX(k)+glow.getX(l))/3:null})}
   })}}
  }
- function update(state,color,time){energy(state,time);const selCable=wireRecords.has(state.sel);wires.visible=state.wiring||selCable||!!state.design?.devices.some(d=>d.id===state.sel);
+ function update(state,color,time){energy(state,time);const selCable=wireRecords.has(state.sel),drawing=state.mode==="cable";wires.visible=state.wiring||selCable||drawing||!!state.design?.devices.some(d=>d.id===state.sel);
   const filter=state.wiringFilter||"all";
-  if(visibilityKey!==state.design||visibilitySel!==state.sel||visibilityWiring!==state.wiring||visibilityFilter!==filter){visibilityKey=state.design;visibilitySel=state.sel;visibilityWiring=state.wiring;visibilityFilter=filter;
-  for(const g of wires.children){const c=wireRecords.get(g.userData.entity);if(!c)continue;const hasBox=state.design.devices.some(d=>d.id===state.sel);const focus=c.id===state.sel||connected(c,state.sel,state.design);const matches=filter==="all"||cableGroup(c.kind)===filter;const show=(focus&&matches)||(state.wiring&&!c.inferred&&matches)||c.id===state.sel;g.visible=show&&c.id!==previewId;const mat=g.children[0].material;mat.color.set(c.color).multiplyScalar(hasBox&&!focus?.26:focus?1.55:1)}}
+  if(visibilityKey!==state.design||visibilitySel!==state.sel||visibilityWiring!==state.wiring||visibilityFilter!==filter||visibilityMode!==state.mode){visibilityKey=state.design;visibilitySel=state.sel;visibilityWiring=state.wiring;visibilityFilter=filter;visibilityMode=state.mode;
+  for(const g of wires.children){const c=wireRecords.get(g.userData.entity);if(!c)continue;const hasBox=state.design.devices.some(d=>d.id===state.sel);const focus=c.id===state.sel||connected(c,state.sel,state.design);const matches=filter==="all"||cableGroup(c.kind)===filter;const show=(focus&&matches)||((state.wiring||drawing)&&!c.inferred&&matches)||c.id===state.sel;g.visible=show&&c.id!==previewId;const mat=g.children[0].material;mat.color.set(c.color).multiplyScalar(hasBox&&!focus?.26:focus?1.55:1)}}
   for(const {f,mat,lens,light} of emitters){const c=color(f,0,time,state.play);mat.uniforms.tint.value.copy(c);mat.uniforms.gain.value=state.night?1:.62;lens.color.copy(c);
    const u=projector.entry(light)?.material.uniforms;if(u){u.tint.value.copy(c);u.gain.value=mat.uniforms.gain.value}}
  }
