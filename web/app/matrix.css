@@ -1,5 +1,5 @@
-.appShell .top nav{grid-template-columns:repeat(4,minmax(0,1fr))}
-.appShell .top nav::before{width:calc((100% - 6px)/4)}
+.appShell .top nav{grid-template-columns:repeat(5,minmax(0,1fr))}
+.appShell .top nav::before{width:calc((100% - 6px)/5)}
 
 /* ---------- Channel matrix: fixture bin + controllers × outputs grid ---------- */
 .mxShell{--bin:280px;flex:1;min-height:0;display:grid;grid-template-columns:var(--bin) minmax(0,1fr);position:relative;background:var(--ink-0)}

@@ -27,7 +27,7 @@ function samples(f,path){
  const pts=path.map(vec);if(pts.length<=1)return pts;
  if(f.shape==="flood")return [vec(lampOrigin(f)).addScaledVector(vec(beamDirection(f)),.09*floodScale(f))];
  const dist=[0];for(let i=1;i<pts.length;i++)dist.push(dist[i-1]+pts[i].distanceTo(pts[i-1]));
- const count=f.shape==="flood"?1:Math.min(f.count,240);let s=1;
+ const count=f.shape==="flood"?1:Math.min(f.count,1024);let s=1;
  return Array.from({length:count},(_,i)=>{const t=dist.at(-1)*i/Math.max(1,count-1);while(s<pts.length-1&&dist[s]<t)s++;const p=pts[s-1].clone().lerp(pts[s],(t-dist[s-1])/(dist[s]-dist[s-1]||1));return onBuilding(f)?vec(clearWindowTrim(p.toArray())):p})
 }
 function frameColor(f,i,time,playing){
@@ -162,12 +162,19 @@ export function createScene(host,events){
   bulbs=new T.Points(geo,mat);bulbs.frustumCulled=false;scene.add(bulbs);invalidate()
  }
  function draw(now){
-  raf=0;if(disposed||state.active===false)return;if(!tween&&(state.play||stage.animated())&&now-last<(gl?50:130)&&document.hasFocus()){invalidate();return}last=now;if(tween)stepTween(now);
+  raf=0;if(disposed||state.active===false)return;if(!tween&&(state.play||stage.animated())&&now-last<(gl?25:130)&&document.hasFocus()){invalidate();return}last=now;if(tween)stepTween(now);
   ambient.intensity=state.night?.82:2;ambient.color.set(state.night?0xaac6ff:0xe9f2ff);key.intensity=state.night?.64:2.15;key.color.set(state.night?0xbdd1ff:0xffedcd);
   cam.updateMatrixWorld();ink.clearRect(0,0,w,h);
   let k=0;projection=[];const time=now/1000;
-  const off=(f)=>state.design?.devices.find(d=>d.id===f.device)?.offPorts?.includes(f.port);stage.update(state,(f,...args)=>off(f)?new T.Color(0):frameColor(f,...args),time);
-  for(const r of runs){r.pts.forEach((p,i)=>{const col=r.off?new T.Color(0):frameColor(r.f,i,time,state.play);col.toArray(colors,k);k+=3;projection.push({...screen(p),id:r.f.id,c:"#"+col.getHexString()})})}
+  const off=(f)=>state.design?.devices.find(d=>d.id===f.device)?.offPorts?.includes(f.port);
+  const sampleColor=(f,i,count,t,playing)=>{
+   if(off(f))return new T.Color(0);
+   const sampled=state.frameSampler?.(f,i,count,t);
+   if(sampled)return new T.Color(sampled[0],sampled[1],sampled[2]);
+   return frameColor(f,i,t,playing);
+  };
+  stage.update(state,(f,i,t,playing)=>sampleColor(f,i,1,t,playing),time);
+  for(const r of runs){const n=r.pts.length;r.pts.forEach((p,i)=>{const col=r.off?new T.Color(0):sampleColor(r.f,i,n,time,state.play);col.toArray(colors,k);k+=3;projection.push({...screen(p),id:r.f.id,c:"#"+col.getHexString()})})}
   if(bulbs)bulbs.geometry.attributes.color.needsUpdate=true;
   if(gl){stage.shadows(gl,scene);gl.render(scene,cam);stage.overlay(gl,scene,cam)}else if(ctx){
    ctx.clearRect(0,0,w,h);const faces=[];
@@ -912,7 +919,7 @@ export function createScene(host,events){
  // Where the pointer rests on the property, for pasting at the cursor.
  function pointerPoint(){if(!lastMove||!model||state.mode!=="select")return null;const hit=resolveHit(lastMove);return hit.point?{point:hit.point,normal:hit.normal}:null}
  function camAxes(){const right=new T.Vector3().setFromMatrixColumn(cam.matrixWorld,0).setY(0).normalize(),forward=new T.Vector3().setFromMatrixColumn(cam.matrixWorld,2).negate().setY(0).normalize();return {right:right.toArray(),forward:forward.toArray()}}
- return {previewPlant,clearPlantPreview,lawnAt,pointerPoint,camAxes,groundAt,nudgeWaypoint,removeSelectedWaypoint,selectedWaypoint:()=>resolvedSelectedPoint()?selectedPoint:null,clearWaypoint:()=>setSelectedPoint(null),update(s){if(state.mode==="plant"&&s.mode!=="plant")clearPlantPreview();const design=routes.placeBodies(s.design),refresh=design!==state.design||s.night!==state.night;const preview=s.draft!==state.draft||refresh;
+ return {invalidate,previewPlant,clearPlantPreview,lawnAt,pointerPoint,camAxes,groundAt,nudgeWaypoint,removeSelectedWaypoint,selectedWaypoint:()=>resolvedSelectedPoint()?selectedPoint:null,clearWaypoint:()=>setSelectedPoint(null),update(s){if(state.mode==="plant"&&s.mode!=="plant")clearPlantPreview();const design=routes.placeBodies(s.design),refresh=design!==state.design||s.night!==state.night;const preview=s.draft!==state.draft||refresh;
   // A new tool starts clean; while a drag tool is active the right button orbits instead of panning.
   if(s.mode!==state.mode||s.tool!==state.tool||s.active!==state.active){cancel();endLine();endMarquee();setSelectedPoint(null);hoverHandle=null;hoverSlide=null;surface.style.cursor="";anchor=null;stroke=null;dragDraw=null;shapePreview=null;cablePreview=null;feature=null;controls.enabled=true;controls.mouseButtons.RIGHT=s.mode==="draw"&&dragTools.includes(s.tool)?T.MOUSE.ROTATE:T.MOUSE.PAN}
   if(s.sel!==state.sel){hoverHandle=null;hoverSlide=null;if(!lineDrag)surface.style.cursor="";if(selectedPoint&&selectedPoint.id!==s.sel)setSelectedPoint(null)}

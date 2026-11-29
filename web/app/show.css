@@ -1,0 +1,95 @@
+/* Light-O-Rama Show Studio & Sequencer */
+.appShell .top nav{grid-template-columns:repeat(5,minmax(0,1fr))}
+.appShell .top nav::before{width:calc((100% - 6px)/5)}
+
+.showShell{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--ink-0);overflow:hidden}
+.showShell.dropping::after{content:"Drop Light-O-Rama .zip, .loredit, .lss, or .mp3 files";position:absolute;inset:12px;z-index:20;display:grid;place-items:center;border:2px dashed var(--amber);border-radius:16px;background:rgba(6,10,19,.86);backdrop-filter:blur(8px);font-size:18px;font-weight:600;color:var(--amber);pointer-events:none}
+
+.showBusy{position:absolute;inset:0;z-index:25;display:grid;place-items:center;background:rgba(6,10,19,.74);backdrop-filter:blur(6px)}
+.showBusyCard{width:min(420px,90vw);padding:20px;border-radius:14px;background:var(--ink-2);border:1px solid var(--line-2);box-shadow:var(--shadow);display:grid;gap:12px}
+.showBar{height:6px;border-radius:99px;background:#ffffff14;overflow:hidden}
+.showBar i{display:block;height:100%;background:linear-gradient(90deg,var(--amber),var(--pine));transition:width .18s var(--ease)}
+
+.showEmpty{flex:1;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 35%,#142038 0,var(--ink-0) 64%)}
+.showDropCard{max-width:520px;padding:34px 28px;border-radius:18px;border:1px dashed var(--line-2);background:var(--ink-1);display:grid;justify-items:center;text-align:center;gap:14px;box-shadow:var(--shadow)}
+.showDropCard p{color:var(--muted);max-width:44ch}
+.showDropCard code{font-family:var(--font-mono);font-size:12px;color:var(--amber-2);background:#ffffff0d;padding:1px 5px;border-radius:4px}
+.showDropActions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:6px}
+
+/* Transport & Toolbars */
+.showTop,.showTools{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--ink-1)}
+.showTools{padding:6px 14px;background:var(--ink-2)}
+.showGroup,.toolStrip,.toolParams{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.showGroup.end{margin-left:auto}
+.showClock{padding:4px 10px;border-radius:8px;background:var(--ink-0);border:1px solid var(--line);color:var(--amber);font-size:13px}
+.showClock small{color:var(--faint);font-size:11.5px}
+.liveBtn{background:rgba(116,227,171,.18);border-color:rgba(116,227,171,.55);color:var(--pine);box-shadow:0 0 18px rgba(116,227,171,.22)}
+.showTop select,.showTools select{padding:4px 26px 4px 8px;min-height:30px;font-size:12.5px}
+.showTools .chipBtn,.showTop .chipBtn{min-height:28px;padding:3px 9px;font-size:12px;border-radius:7px}
+.showTools input[type=color]{width:28px;height:28px;padding:2px;border-radius:6px}
+.miniParam{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+.miniParam input[type=range]{width:74px;padding:0;accent-color:var(--amber)}
+
+/* Split Workspace */
+.showBody{flex:1;min-height:0;display:grid;grid-template-columns:256px minmax(0,1fr)}
+.showBody.noSide{grid-template-columns:minmax(0,1fr)}
+.showSide{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);background:var(--ink-1)}
+.sideHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.sideHead strong,.sideHead small{display:block}
+.playlistWrap{flex:1;overflow:auto;padding:8px}
+.playSec{margin-bottom:12px}
+.playSec h4{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);margin:4px 6px 6px;display:flex;justify-content:space-between}
+.playRow{display:flex;align-items:center;gap:4px;border-radius:8px;padding:2px;margin-bottom:2px}
+.playRow.active{background:var(--amber-wash)}
+.playPick{flex:1;min-width:0;justify-content:flex-start;background:transparent;border-color:transparent;min-height:30px;padding:4px 8px;font-weight:500;font-size:12.5px;text-align:left}
+.playPick span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.playRow.active .playPick{color:var(--amber)}
+.playMove{display:flex;gap:1px;opacity:.45;transition:opacity .15s}
+.playRow:hover .playMove{opacity:1}
+.playMove button{min-height:22px;width:22px;padding:0;background:transparent;border-color:transparent}
+.sideExport{display:grid;gap:6px;padding:10px;border-top:1px solid var(--line);background:var(--ink-0)}
+.sideExport button{justify-content:flex-start;min-height:30px;font-size:12px}
+
+/* Main Stage + Timeline */
+.showMain{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.previewDock{position:relative;flex:none;height:clamp(160px,27vh,270px);border-bottom:1px solid var(--line);background:#050914}
+.lorPreviewCanvas{width:100%;height:100%;display:block;cursor:pointer}
+.previewOverlay{position:absolute;top:8px;left:10px;display:flex;gap:6px;flex-wrap:wrap;pointer-events:none}
+
+.propFilterBar{flex:none;display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--ink-1);flex-wrap:wrap}
+.propFilterBar .search{display:flex;align-items:center;gap:6px;background:var(--ink-0);border:1px solid var(--line);border-radius:8px;padding:0 8px;min-width:190px}
+.propFilterBar .search input{border:0;background:transparent;padding:5px 2px;font-size:12.5px;width:100%}
+.propFilterBar .search input:focus{box-shadow:none}
+.filterChips{display:flex;gap:4px;flex-wrap:wrap}
+.filterChips .chipBtn{min-height:26px;padding:2px 8px;font-size:11.5px;border-radius:99px}
+
+.tlHost{flex:1;min-height:0;position:relative;overflow:hidden;user-select:none;touch-action:none;display:flex;flex-direction:column}
+.tlCanvas{flex:1;min-height:0;width:100%;display:block;cursor:crosshair}
+.tlScrollX{flex:none;width:calc(100% - 216px);margin-left:216px;height:14px;padding:0;border:0;border-radius:0;background:var(--ink-1);accent-color:var(--amber)}
+
+/* Hardware Output Modal */
+.hwPanel{display:grid;gap:14px}
+.hwBanner{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border-radius:12px;background:var(--ink-0);border:1px solid var(--line)}
+.hwBanner strong,.hwBanner small{display:block}
+.hwArm{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:10px;background:var(--ink-3);border:1px solid var(--line-2);font-weight:600;cursor:pointer;white-space:nowrap}
+.hwArm input{width:16px;height:16px;accent-color:var(--pine)}
+.hwConnect{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:8px}
+.hwList{display:grid;gap:6px}
+.hwRow{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;background:var(--ink-0);border:1px solid var(--line)}
+.hwRow strong,.hwRow small{display:block}
+.hwRow .danger{margin-left:auto}
+.hwDot{width:8px;height:8px;border-radius:50%;background:var(--pine);box-shadow:0 0 8px var(--pine);flex:none}
+.hwTest{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--ink-0);border:1px solid var(--line)}
+.hwFooter{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line)}
+
+/* Floating 3D Layout Show Transport Pill */
+.showFloat{display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:12px;background:var(--glass);backdrop-filter:blur(16px) saturate(1.4);border:1px solid rgba(255,196,107,.4);box-shadow:0 8px 26px #0008;pointer-events:auto;max-width:min(100%,640px)}
+.showFloat strong{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
+.showFloat input[type=range]{width:130px;accent-color:var(--amber);padding:0}
+.showFloat .mono{font-size:11.5px;color:var(--amber)}
+
+@media(max-width:860px){
+ .showBody{grid-template-columns:minmax(0,1fr)}
+ .showSide{max-height:200px;border-right:0;border-bottom:1px solid var(--line)}
+ .hwConnect{grid-template-columns:1fr 1fr}
+}
