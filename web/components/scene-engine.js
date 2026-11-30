@@ -1,3 +1,4 @@
+import {fmSignLayout} from "../lib/fm-sign.js";
 import {bindPropGestures} from "./prop-gestures.js";
 import {sceneProp,moveProp} from "../lib/prop-transform.js";
 import {createRouteGeometry} from "../lib/route-geometry.js";
@@ -160,6 +161,7 @@ export function createScene(host,events){
   buildSnaps();
   if(state.design)stage.sync(state.design,pickMeshes,!!ctx);
   if(bulbs){scene.remove(bulbs);bulbs.geometry.dispose();mat.dispose()}
+  for(const r of runs)if(r.board){scene.remove(r.board);r.board.geometry.dispose();r.board.material.dispose()}
   const activeFixtures=(state.design?.fixtures||[]).filter(f=>f.visible&&f.points.length);
   const vgCounts=new Map(), vgIndex=new Map();
   for(const f of activeFixtures)if(f.visualGroup)vgCounts.set(f.visualGroup,(vgCounts.get(f.visualGroup)||0)+1);
@@ -170,12 +172,23 @@ export function createScene(host,events){
     slot=vgIndex.get(f.visualGroup)||0;
     vgIndex.set(f.visualGroup,slot+1);
    }
-   return {f,pts:samples(f,fixturePath(f),slot,slots),off:state.design.devices.find(d=>d.id===f.device)?.offPorts?.includes(f.port)};
+   const sign=fmSignLayout(f);
+   let board=null;
+   if(sign){
+    const geometry=new T.BufferGeometry();
+    geometry.setAttribute("position",new T.Float32BufferAttribute(sign.corners.flat(),3));
+    geometry.setIndex([0,1,2,0,2,3]);
+    board=new T.Mesh(geometry,new T.MeshBasicMaterial({color:0x11161b,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));
+    board.userData.fixtureId=f.id;
+    scene.add(board);
+   }
+   return {f,sign,board,pts:sign?sign.leds.map(vec):samples(f,fixturePath(f),slot,slots),off:state.design.devices.find(d=>d.id===f.device)?.offPorts?.includes(f.port)};
   });
   const total=runs.reduce((n,r)=>n+r.pts.length,0);coords=new Float32Array(total*3);colors=new Float32Array(total*3);
-  let k=0;for(const r of runs)for(const p of r.pts){p.toArray(coords,k);k+=3}
-  const geo=new T.BufferGeometry();geo.setAttribute("position",new T.BufferAttribute(coords,3));geo.setAttribute("color",new T.BufferAttribute(colors,3));
-  mat=new T.ShaderMaterial({vertexColors:true,transparent:true,depthWrite:false,blending:T.AdditiveBlending,uniforms:{night:{value:state.night?1:0}},vertexShader:"varying vec3 v; uniform float night; void main(){v=color;vec4 p=modelViewMatrix*vec4(position,1.);gl_PointSize=clamp((night>.5?200.:120.)/max(1.,-p.z),3.,18.);gl_Position=projectionMatrix*p;}",fragmentShader:"varying vec3 v;void main(){float r=length(gl_PointCoord-.5)*2.;if(r>1.||max(v.r,max(v.g,v.b))<.0001)discard;float glow=exp(-4.*r*r);gl_FragColor=vec4(mix(v,vec3(1.),.42*exp(-28.*r*r)),glow);}"});
+  const diameters=new Float32Array(total);
+  let k=0;for(const r of runs)for(const p of r.pts){p.toArray(coords,k);diameters[k/3]=r.sign?r.sign.pitch*.9:0;k+=3}
+  const geo=new T.BufferGeometry();geo.setAttribute("diameter",new T.BufferAttribute(diameters,1));geo.setAttribute("position",new T.BufferAttribute(coords,3));geo.setAttribute("color",new T.BufferAttribute(colors,3));
+  mat=new T.ShaderMaterial({vertexColors:true,transparent:true,depthWrite:false,blending:T.AdditiveBlending,uniforms:{pixelScale:{value:1},night:{value:state.night?1:0}},vertexShader:"varying vec3 v; attribute float diameter; uniform float pixelScale; uniform float night; void main(){v=color;vec4 p=modelViewMatrix*vec4(position,1.);gl_PointSize=diameter>0.?max(1.,diameter*pixelScale/max(.08,-p.z)):clamp((night>.5?200.:120.)/max(1.,-p.z),3.,18.);gl_Position=projectionMatrix*p;}",fragmentShader:"varying vec3 v;void main(){float r=length(gl_PointCoord-.5)*2.;if(r>1.||max(v.r,max(v.g,v.b))<.0001)discard;float glow=exp(-4.*r*r);gl_FragColor=vec4(mix(v,vec3(1.),.42*exp(-28.*r*r)),glow);}"});
   bulbs=new T.Points(geo,mat);bulbs.frustumCulled=false;scene.add(bulbs);invalidate()
  }
  function draw(now){
@@ -193,18 +206,36 @@ export function createScene(host,events){
    return frameColor(f,i,t,playing);
   };
   stage.update(state,(f,i,t,playing)=>sampleColor(f,i,1,t,playing),time);
-  for(const r of runs){const n=r.pts.length;r.pts.forEach((p,i)=>{const col=r.off&&!state.allOn?new T.Color(0):sampleColor(r.f,i,n,time,state.play);col.toArray(colors,k);k+=3;projection.push({...screen(p),id:r.f.id,c:"#"+col.getHexString()})})}
-  if(bulbs)bulbs.geometry.attributes.color.needsUpdate=true;
+  const pixelScale=h*cam.projectionMatrix.elements[5]/2;
+  for(const {f,pts,sign,off:disabled} of runs){
+   pts.forEach((point,index)=>{
+    const color=disabled&&!state.allOn?new T.Color(0):sampleColor(f,index,pts.length,time,state.play);
+    color.toArray(colors,k);k+=3;
+    const pixel={...screen(point),id:f.id,c:"#"+color.getHexString()};
+    if(!gl&&sign){
+     const depth=-point.clone().applyMatrix4(cam.matrixWorldInverse).z;
+     pixel.radius=Math.max(.5,sign.pitch*.45*pixelScale/Math.max(.08,depth));
+    }
+    projection.push(pixel);
+   });
+  }
+  if(bulbs){bulbs.geometry.attributes.color.needsUpdate=true;mat.uniforms.pixelScale.value=pixelScale*(gl?.getPixelRatio()||1)}
   if(gl){stage.shadows(gl,scene);gl.render(scene,cam);stage.overlay(gl,scene,cam)}else if(ctx){
    ctx.clearRect(0,0,w,h);const faces=[];
    for(const tri of triangles){if(tri.n.dot(cam.position.clone().sub(tri.a))<=0)continue;const a=screen(tri.a),b=screen(tri.b),c=screen(tri.c);
     if(a.z>1||a.z< -1||Math.abs((a.x-b.x)*(c.y-b.y)-(c.x-b.x)*(a.y-b.y))<.52)continue;
     faces.push({z:(a.z+b.z+c.z)/3,a,b,c,fill:state.night?tri.night:tri.day})}
+   for(const {sign} of runs)if(sign){
+    const [a,b,c,d]=sign.corners.map(p=>screen(vec(p)));
+    for(const tri of [[a,b,c],[a,c,d]])if(tri.every(p=>p.z>=-1&&p.z<=1)){
+     faces.push({a:tri[0],b:tri[1],c:tri[2],z:tri.reduce((sum,p)=>sum+p.z,0)/3,fill:"#11161b"});
+    }
+   }
    stage.software(faces,screen,state.night);
    const key=[...cam.matrixWorld.elements,w,h,state.sel,state.wiring].join(",");
    if(!depthCache||key!==depthKey){depthKey=key;depthCache=depthAtPoints(faces,w,h)}
    faces.sort((a,b)=>b.z-a.z);for(const f of faces){ctx.globalAlpha=f.alpha??1;if(f.a){ctx.fillStyle=f.fill;ctx.beginPath();ctx.moveTo(f.a.x,f.a.y);ctx.lineTo(f.b.x,f.b.y);ctx.lineTo(f.c.x,f.c.y);ctx.closePath();ctx.fill()}}ctx.globalAlpha=1;
-   for(const p of [...projection,...faces.filter(f=>!f.a)]){if(!depthCache(p)||p.c==="#000000")continue;ctx.fillStyle=p.c;ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);ctx.fill()}
+   for(const p of [...projection,...faces.filter(f=>!f.a)]){if(!depthCache(p)||p.c==="#000000")continue;ctx.fillStyle=p.c;ctx.beginPath();ctx.arc(p.x,p.y,p.radius??2,0,Math.PI*2);ctx.fill()}
   }
   function line(points,color,dash=[]){if(!points.length)return;ink.strokeStyle=color;ink.lineWidth=1.6;ink.setLineDash(dash);ink.beginPath();points.forEach((p,i)=>{const v=screen(vec(p));if(i)ink.lineTo(v.x,v.y);else ink.moveTo(v.x,v.y)});ink.stroke();ink.setLineDash([])}
   function dot(p,color,r){const v=screen(vec(p));ink.beginPath();ink.fillStyle=color;ink.arc(v.x,v.y,r,0,Math.PI*2);ink.fill()}
@@ -551,7 +582,9 @@ export function createScene(host,events){
   const label=labels.find(l=>Math.abs(l.x-hit.x)<l.w/2&&hit.y>=l.y&&hit.y<=l.y+21);
   if(label)return label.id;
   const point=projection.filter(p=>Math.hypot(p.x-hit.x,p.y-hit.y)<10&&p.z>=-1&&p.z<=1).sort((a,b)=>a.z-b.z)[0];
+  const board=ray.intersectObjects(runs.filter(r=>r.board).map(r=>r.board),false)[0];
   const object=stage.pick(ray);
+  if(board&&board.distance<=hit.distance+.08&&(!object||board.distance<=object.distance))return board.object.userData.fixtureId;
   if(point&&object&&state.design?.plants?.some(p=>p.id===object.id))return point.id;
   if(object&&object.distance<=hit.distance+.08)return object.id;
   // Generous screen-space picking for thin visible cables (checking depth unless obstructed so red spans remain clickable).
@@ -748,7 +781,7 @@ export function createScene(host,events){
     const path=cordPath(c,state.design);
     lines.push({id:c.id,group:"cables",color:c.color,radius:(c.width||.04)/2,pts,path,handles:lineHandles(pts,path,{fixed})})}
    const picked=new Set([state.sel,...(state.multi||[])]);
-   for(const f of state.design.fixtures){if(!picked.has(f.id)||f.shape!=="run"||f.plant||f.locked||!f.visible||f.points.length<2)continue;
+   for(const f of state.design.fixtures){if(!picked.has(f.id)||f.shape!=="run"||f.fmFrequency||f.plant||f.locked||!f.visible||f.points.length<2)continue;
     const pts=f.points.map(p=>mountPoint(f,p)),path=fixturePath(f);
     lines.push({id:f.id,group:"fixtures",color:f.color,radius:.015,pts,path,handles:lineHandles(pts,path)})}
   }

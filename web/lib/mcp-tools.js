@@ -105,13 +105,13 @@ export const mcpTools=[
     const hit=findItem(design,id),f=hit.row;
     if(hit.group!=="fixtures"||f.shape!=="run"||f.plant||!f.points.length)return {error:f.name+" is not a placed, free-standing strand"};
     const locked=editable(hit);if(locked)return {error:locked};
-    const {icicle,...plain}=f;void icicle;let row;
+    const plain={...f};delete plain.icicle;delete plain.fmFrequency;let row;
     if(to==="strand")row=plain;
     else if(to==="rectangle"){const r=convertToRectangle(f.points,f.normals,f.normal);if(!r)return {error:"Could not square that strand"};row={...plain,points:r.points,normals:r.normals,mount:""}}
     else{
      const drop={6:icicleDrops[0],12:icicleDrops[1],18:icicleDrops[2]}[dropInches];
      const flat=isIcicle(f)?{points:f.points,normals:f.normals}:toIcicle(f.points,f.normals);
-     row={...f,points:flat.points,normals:flat.normals,mount:isIcicle(f)?f.mount:"",icicle:drop||f.icicle||defaultDrop};
+     row={...plain,points:flat.points,normals:flat.normals,mount:isIcicle(f)?f.mount:"",icicle:drop||f.icicle||defaultDrop};
     }
     return {design:applyRows(design,[{group:"fixtures",row}]),result:{id,now:to}};
    });

@@ -4,7 +4,7 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import {useProjects} from "../hooks/use-projects";
 import {id,sample,showSchema,defaultNet,defaultDevice,defaultFixture,fixtures,hardware,feet} from "../lib/show";
 import {review,patchText} from "../lib/patch";
-import {Modal,Field,FixtureForm,NetworkForm,DeviceForm} from "./forms";
+import {Modal,Field,FixtureForm,FmSignForm,NetworkForm,DeviceForm} from "./forms";
 import {Toolbox,PlantForm,DressForm,CableForm} from "./toolbox";
 import {editRoutePoint} from "../lib/route-edit.js";
 import {sceneProp,updateProp} from "../lib/prop-transform";
@@ -26,6 +26,7 @@ import {DrawBar,PropBar,strandPresets,presetSpacing,toolKeys} from "./draw-bar";
 import {drawTools,toolDefaults,lightCount,seriesName,wallYaw,starFromCircle} from "../lib/draw-tools";
 import {applyRows,copyRows,findRow,pasteRows,removeRows,selectionCentre,setIcicleDrop,transformRows,translateRow} from "../lib/selection.js";
 import {convertToRectangle,detectRectangle,nearestWindowMount} from "../lib/strand-rect.js";
+import {fmMessage} from "../lib/fm-sign.js";
 import {isIcicle,toIcicle,icicleDrops,defaultDrop} from "../lib/icicle.js";
 import {agentTools} from "../lib/agent-tools.js";
 import {useAuth} from "../hooks/use-auth";
@@ -148,7 +149,7 @@ export default function Studio(){
  function editLine({id:key,group:kind,action,index,point,normal}){
   const cord=kind==="cables"&&allCables().find(x=>x.id===key);
   const target=kind==="cables"?cord&&routes?.editableCable(cord,design):design.fixtures.find(x=>x.id===key);
-  if(!target)return;
+  if(!target||target.fmFrequency)return;
   const row=editRoutePoint(target,action,index,point,normal,0);
   if(!row){if(action==="remove")setError("Keep at least two points.");return}
   const next=upsert(kind,row);
@@ -180,12 +181,12 @@ export default function Studio(){
  // Strand conversions for agents; `drop` is the longest icicle in inches.
  function convertStrand(key,to,drop){
   const fx=design.fixtures.find(x=>x.id===key);if(!fx||fx.locked)return;
-  if(to==="strand"){makeStrand(fx);return}
-  if(to==="rectangle"){const {icicle,...plain}=fx;void icicle;makeRectangle(plain);return}
+  if(to==="strand"){makeStrand({...fx,fmFrequency:undefined});return}
+  if(to==="rectangle"){const {icicle,...plain}=fx;void icicle;makeRectangle({...plain,fmFrequency:undefined});return}
   const dropM={6:icicleDrops[0],12:icicleDrops[1],18:icicleDrops[2]}[drop];
   if(isIcicle(fx)){if(dropM)upsert("fixtures",{...fx,icicle:dropM});return}
   const flat=toIcicle(fx.points,fx.normals);if(!flat)return;
-  upsert("fixtures",{...fx,points:flat.points,normals:flat.normals,mount:"",icicle:dropM||defaultDrop});
+  upsert("fixtures",{...fx,points:flat.points,normals:flat.normals,mount:"",fmFrequency:undefined,icicle:dropM||defaultDrop});
  }
  // The planner's state and actions, as the WebMCP tools in lib/agent-tools.js see them.
  function agentApi(){
@@ -579,13 +580,17 @@ export default function Studio(){
      const nearWin=strand&&f.points.length>=2&&!f.mount&&!isIcicle(f)?nearestWindowMount(f.points):null;
      const merged=visualGroupMembers(design,f);
      const overlap=!f.plant&&f.points.length?findOverlappingFixture(design,f.id):null;
-     return <div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}{merged.length>1?` · Merged (${merged.length})`:""}</small></div>{merged.length>1&&<div className="mergePills" role="group" aria-label="Merged channels">{merged.map(m=><button key={m.id} type="button" className={m.id===f.id?"on":""} data-tip={m.name} onClick={()=>pick(m.id)}><i className="lamp" style={{"--c":m.color}}/></button>)}</div>}
+     return <div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}{f.fmFrequency?" · "+fmMessage(f.fmFrequency):""}{merged.length>1?` · Merged (${merged.length})`:""}</small></div>{merged.length>1&&<div className="mergePills" role="group" aria-label="Merged channels">{merged.map(m=><button key={m.id} type="button" className={m.id===f.id?"on":""} data-tip={m.name} onClick={()=>pick(m.id)}><i className="lamp" style={{"--c":m.color}}/></button>)}</div>}
      {siblings.length>1&&<button onClick={()=>choose(siblings.map(x=>x.id))}><I n="layers" size={15}/>Select all {siblings.length}</button>}
      <TransformMenu disabled={f.locked||!canEdit}>
       {f.shape==="wreath"&&<TransformSection>
        <TransformAction icon="star" onSelect={()=>upsert("fixtures",{...f,shape:"star"})}>Star</TransformAction>
       </TransformSection>}
-      {strand&&<TransformSection>
+      {(f.fmFrequency||isRect&&!isIcicle(f))&&<TransformSection>
+       <TransformAction icon="matrix" onSelect={()=>dlg({kind:"fmSign",id:f.id})}>{f.fmFrequency?"Edit FM frequency…":"FM Sign…"}</TransformAction>
+       {f.fmFrequency&&<TransformAction icon="rect" onSelect={()=>upsert("fixtures",{...f,fmFrequency:undefined})}>Back to rectangle</TransformAction>}
+      </TransformSection>}
+      {strand&&!f.fmFrequency&&<TransformSection>
        {star&&<TransformAction icon="star" onSelect={()=>upsert("fixtures",{...f,...star,mount:""})}>Star</TransformAction>}
        {isIcicle(f)
         ?<TransformAction icon="strand" onSelect={()=>makeStrand(f)}>Plain strand</TransformAction>
@@ -596,14 +601,14 @@ export default function Studio(){
        {nearWin&&<TransformAction icon="magnet" onSelect={()=>fitToWindow(f,nearWin)}>Fit to {nearWin.name}</TransformAction>}
       </TransformSection>}
       {isIcicle(f)&&<DropLengths value={f.icicle} onChange={icicle=>upsert("fixtures",{...f,icicle})}/>}
-      <TransformSection>
+      {!f.fmFrequency&&<TransformSection>
        {f.plant?<TransformAction icon="tree" onSelect={()=>plantLights(null,f)}>Mounting…</TransformAction>
         :!f.points.length?<TransformAction icon="pin" onSelect={()=>begin(f,f.shape==="run"?"draw":"prop")}>Place on model</TransformAction>
         :f.shape==="run"?<TransformAction icon="move" onSelect={()=>setMode("edit")}>Move points</TransformAction>
         :<TransformAction icon="move" onSelect={()=>begin(f,"prop")}>Move on model</TransformAction>}
        {f.shape==="flood"&&f.points.length>0&&<TransformAction icon="target" onSelect={()=>begin(f,"aim")}>Aim floodlight</TransformAction>}
        <TransformAction icon="settings" onSelect={()=>dlg({kind:"fixture",existing:true,v:f,transform:true})}>Shape &amp; placement…</TransformAction>
-      </TransformSection>
+      </TransformSection>}
       {sizeAndRotation}
       {(overlap||merged.length>1)&&<TransformSection>
        {overlap&&<TransformAction icon="layers" onSelect={()=>mergeVisually([f.id,overlap.id],overlap.id)}>Merge with {overlap.name}</TransformAction>}
@@ -662,6 +667,10 @@ export default function Studio(){
  {dialog?.kind==="plant"&&<PlantForm initial={dialog.v} transform={dialog.transform} close={close} remove={()=>remove("plants",dialog.v)} commit={v=>{upsert("plants",v);close()}}/>}
  {dialog?.kind==="dress"&&<DressForm initial={dialog.v} design={design} close={close} commit={v=>{const fx=mountedFixture(v,design.plants);upsert("fixtures",fx);pick(fx.id);close()}}/>}
  {dialog?.kind==="controller"&&d&&<Controller key={d.id} full {...controllerProps} close={close}/>}
+ {dialog?.kind==="fmSign"&&f&&f.id===dialog.id&&<FmSignForm frequency={f.fmFrequency} close={close} commit={frequency=>{
+  if(canEdit&&!f.locked&&detectRectangle(f.points,f.normals))upsert("fixtures",{...f,fmFrequency:frequency});
+  close();
+ }}/>}
  {dialog?.kind==="fixture"&&<FixtureForm initial={dialog.v} existing={dialog.existing} transform={dialog.transform} design={design} close={close} remove={()=>remove("fixtures",dialog.v)} commit={saveFixture}/>}
  {dialog?.kind==="network"&&<NetworkForm initial={dialog.v} existing={dialog.existing} transform={dialog.transform} design={design} close={close} remove={()=>remove("networks",dialog.v)} commit={v=>{upsert("networks",v);close()}}/>}
  {dialog?.kind==="device"&&<DeviceForm initial={dialog.v} existing={dialog.existing} transform={dialog.transform} design={design} close={close} remove={()=>remove("devices",dialog.v)} commit={v=>{upsert("devices",v);close()}}/>}

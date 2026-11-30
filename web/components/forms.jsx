@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {beamDefaults} from "../lib/stage";
+import {detectRectangle} from "../lib/strand-rect.js";
+import {fmMessage,minFm,maxFm} from "../lib/fm-sign.js";
 import {I} from "./ui-kit";
 import {fixtures,shapes,hardware,protocols,mounts,mountNames,palette,effects,isPixel,isSerial,wirePoints} from "../lib/show";
 export function Modal({title,close,children,className}){
@@ -8,6 +10,16 @@ export function Modal({title,close,children,className}){
  return <dialog ref={ref} className={className} aria-label={title} onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===ref.current)close()}}><section className="modal"><header><h2>{title}</h2><button type="button" className="tool" aria-label="Close dialog" onClick={close}><I n="x"/></button></header>{children}</section></dialog>
 }
 export function Field({label,children,wide}){return <label className={wide?"field wide":"field"}><span>{label}</span>{children}</label>}
+export function FmSignForm({frequency,commit,close}){
+ const [value,setValue]=useState(frequency?.toFixed(1)??"");
+ const mhz=Number(value);
+ const valid=value!==""&&mhz>=minFm&&mhz<=maxFm&&Number.isInteger(mhz*10);
+ return <Modal title="FM Sign" close={close}><form onSubmit={event=>{event.preventDefault();if(valid)commit(mhz)}}>
+  <Field label="FM frequency (MHz)"><input data-focus type="number" required min={minFm} max={maxFm} step=".1" placeholder="99.5" value={value} onChange={event=>setValue(event.target.value)}/></Field>
+  {valid&&<output className="fmPreview">{fmMessage(mhz)}</output>}
+  <footer><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={!valid}>Apply</button></footer>
+ </form></Modal>
+}
 export const options=obj=>Object.entries(obj).map(([v,n])=><option key={v} value={v}>{typeof n==="string"?n:n.name}</option>);
 function useFields(initial){const [v,set]=useState(initial);const update=(k,val)=>set(o=>({...o,[k]:val}));const field=(label,k,choices=null,config={})=><Field key={k} label={label} wide={config.wide}>{choices?<select value={v[k]??""} onChange={e=>update(k,e.target.value)}>{options(choices)}</select>:<input type="text" maxLength={160} {...config.input} value={v[k]??""} onChange={e=>update(k,config.input?.type==="number"?Number(e.target.value):e.target.value)}/>}</Field>;
  const number=(label,k,max,min=1,step=1)=>field(label,k,null,{input:{type:"number",required:true,min,max,step}});
@@ -23,7 +35,7 @@ export function FixtureForm({initial,design,commit,close,remove,existing,transfo
  const pickMode=v.shape==="run"?"draw":"prop";
  function submit(e){e.preventDefault();let f={...v,name:v.name.trim(),zone:v.zone.trim(),state:v.state||"Planned",reference:v.reference||""};
   if(!f.name||!f.zone)return;
-  if(f.shape!==initial.shape){delete f.icicle;delete f.normals}
+  if(f.shape!==initial.shape){delete f.icicle;delete f.fmFrequency;delete f.normals}
   if(placement!=="keep"||f.shape!=="run"){delete f.plant;delete f.dressing;delete f.endPlant}
   if(placement==="mount"){const points=mounts[f.mount]||Object.values(mounts)[0];f.points=f.shape==="run"?points:[points[0]]}
   if(placement==="later"||placement==="pick"){f.points=[];f.mount=""}
@@ -32,6 +44,7 @@ export function FixtureForm({initial,design,commit,close,remove,existing,transfo
    f.points=placement==="keep"&&initial.shape!=="run"?wirePoints(initial):[];
    f.mount="";
   }
+  if(f.fmFrequency&&!detectRectangle(f.points,f.normals))delete f.fmFrequency;
   commit(f,placement==="pick"?pickMode:null)}
  return <Modal title={geometry?"Shape & placement":existing?"Edit fixture":"Add lights"} close={close}><form onSubmit={submit}><div className="fields">
  {details&&<>{field("Fixture name","name",null,{input:{required:true}})}{field("Area","zone",null,{input:{required:true,list:"zoneList"}})}

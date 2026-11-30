@@ -129,3 +129,5 @@
 .transformMenu [data-radix-collection-item][aria-checked=true] svg{color:var(--amber)}
 .transformMark{width:16px;display:inline-flex;align-items:center}
 .transformLabel{padding:5px 10px;color:var(--muted);font-size:12px}
+
+.fmPreview{display:block;margin-top:14px;padding:14px;border-radius:8px;text-align:center;background:#11161b;color:var(--amber);font:600 18px var(--font-mono,monospace)}
