@@ -89,7 +89,7 @@ export function locateOnRoute(waypoints,path,x,y,toScreen,maxPx=16){
 
 // Snap a dragged point cleanly beside another cable's run with a side-by-side
 // parallel offset so bundled wires sit next to each other instead of overlapping.
-export function parallelBundlePoint(cursor,normal,otherPath,radiusA=.02,radiusB=.02,maxDist=.22,previousSide=null){
+export function parallelBundlePoint(cursor,normal,otherPath,radiusA=.02,radiusB=.02,maxDist=.22,previousSide=null,project=null){
  if(!cursor||!otherPath||otherPath.length<2)return null;
  let best=null;
  for(let i=1;i<otherPath.length;i++){
@@ -109,8 +109,14 @@ export function parallelBundlePoint(cursor,normal,otherPath,radiusA=.02,radiusB=
  else side=side.map(v=>v/sl);
  const delta=[cursor[0]-best.q[0],cursor[1]-best.q[1],cursor[2]-best.q[2]];
  const offset=delta[0]*side[0]+delta[1]*side[1]+delta[2]*side[2];
- const sign=previousSide&&Math.abs(offset)<.025?previousSide:offset<0?-1:1;
  const gap=radiusA+radiusB+.016;
+ let deadband=.025;
+ if(project&&previousSide){
+  const a=project(best.q),b=project(best.q.map((v,i)=>v+side[i]*gap));
+  const pixels=Math.hypot(b.x-a.x,b.y-a.y);
+  deadband=Math.min(maxDist,2.5*gap/Math.max(.01,pixels));
+ }
+ const sign=previousSide&&Math.abs(offset)<deadband?previousSide:offset<0?-1:1;
  return {
   distance:best.d,sideSign:sign,
   anchor:best.q,

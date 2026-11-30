@@ -5,7 +5,7 @@ import {sceneProp,moveProp} from "../lib/prop-transform.js";
 import {createRouteGeometry} from "../lib/route-geometry.js";
 import {editRoutePoint} from "../lib/route-edit.js";
 import {cabinets,cabinetBottom} from "../lib/controller-layout.js";
-import {propertySurface} from "../lib/surface-fit.js";
+import {propertySurface,resolveCableDrag} from "../lib/surface-fit.js";
 import {clearWindowTrim,guideNormal} from "../lib/window-mounts.js";
 import {depthAtPoints} from "../lib/software-depth.js";
 import {lineHandles,locateOnRoute,parallelBundlePoint,pickLineSnap} from "../lib/line-handles.js";
@@ -863,7 +863,7 @@ export function createScene(host,events){
    if(line.group==="cables")for(const other of editableLines()){
     if(other.id===line.id||other.group!=="cables")continue;
     const key="bundle:"+other.id;
-    const bundle=parallelBundlePoint(raw.point,raw.normal,other.path,radius,other.radius||.02,.18,previous?.key===key?previous.sideSign:null);
+    const bundle=parallelBundlePoint(raw.point,raw.normal,other.path,radius,other.radius||.02,.18,previous?.key===key?previous.sideSign:null,project);
     if(bundle)candidates.push({...bundle,key,kind:"bundle"});
    }
    const edge=fitted&&raw.normal&&fitted.snapEdge(raw.point,raw.normal,{reach:.18,radius});
@@ -880,8 +880,15 @@ export function createScene(host,events){
  function updateLine(e){
   if(!lineDrag)return;
   const {line,handle}=lineDrag;
-  let raw=resolveHit(e,{ignorePlants:line.group==="cables"});
-  if(!raw.point){
+  const cable=line.group==="cables";
+  const pointer=cable?{clientX:e.clientX+lineDrag.gripX,clientY:e.clientY+lineDrag.gripY}:e;
+  let raw=resolveHit(pointer,{ignorePlants:cable});
+  if(cable){
+   const direction=cam.getWorldDirection(new T.Vector3());
+   const depth=vec(lineDrag.lastPoint).sub(cam.position).dot(direction);
+   const worldPerPixel=2*depth*Math.tan(T.MathUtils.degToRad(cam.fov/2))/h;
+   raw={...raw,...resolveCableDrag(ray.ray,raw,lineDrag.lastPoint,lineDrag.lastNormal,direction,worldPerPixel)};
+  }else if(!raw.point){
    const fb=fallbackPlaneHit(lineDrag.lastPoint||handle.point,lineDrag.lastNormal);
    if(fb)raw={...raw,point:fb.point,normal:fb.normal};
   }
@@ -954,7 +961,10 @@ export function createScene(host,events){
    if(grab){
     consume(e);tween=null;controls.enabled=false;surface.setPointerCapture(e.pointerId);surface.style.cursor="grabbing";
     hoverSlide=null;
-    lineDrag={line:grab.line,handle:grab.handle,pointer:e.pointerId,x:e.clientX,y:e.clientY,moving:false,preview:null,lastPoint:grab.handle.point,lastNormal:null};
+    const start=screen(vec(grab.handle.point)),mouse=local(e);
+    const savedNormal=grab.handle.kind==="point"&&lineTarget(grab.line)?.normals?.[grab.handle.index];
+    lineDrag={line:grab.line,handle:grab.handle,pointer:e.pointerId,x:e.clientX,y:e.clientY,moving:false,preview:null,
+     lastPoint:grab.handle.point,lastNormal:savedNormal||fitted?.support(grab.handle.point)||null,gripX:start.x-mouse.x,gripY:start.y-mouse.y};
     syncGizmo();invalidate();return;
    }
   }

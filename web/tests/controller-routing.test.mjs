@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {Ray,Vector3} from "three";
 import {pickLineSnap,parallelBundlePoint} from "../lib/line-handles.js";
+import {resolveCableDrag} from "../lib/surface-fit.js";
 import {finishCableRoute} from "../lib/route-edit.js";
 import {cablePoints,endpoints,outputPoint} from "../lib/stage.js";
 
@@ -22,6 +24,33 @@ test("bundled bend keeps its side through small pointer jitter",()=>{
  const initial=place(.03);
  assert.deepEqual(place(-.006,initial.sideSign).point,initial.point);
  assert.ok(place(-.05,initial.sideSign).point[2]<0);
+});
+
+test("a bend dragged across the house silhouette keeps its depth through sky and background hits",()=>{
+ const normal=[0,0,1],anchor=[5.2,4,.045],view=new Vector3(0,0,-1);
+ for(const zoom of [20,60,180]){
+  const target=new Vector3(5.2+8/zoom,4-6/zoom,.045),eye=new Vector3(0,3,21);
+  const ray=new Ray(eye,target.clone().sub(eye).normalize());
+  for(const point of [null,ray.at(50,new Vector3()).toArray()]){
+   const drag=resolveCableDrag(ray,{point,normal:[0,1,0]},anchor,normal,view,1/zoom);
+   assert.ok(target.distanceTo(new Vector3(...drag.point))<1e-6);
+   assert.deepEqual(drag.normal,normal);
+  }
+  const nearby=target.clone().addScaledVector(ray.direction,.06);
+  const drag=resolveCableDrag(ray,{point:nearby.toArray(),normal:[0,0,1]},anchor,normal,view,1/zoom);
+  assert.ok(nearby.distanceTo(new Vector3(...drag.point))<1e-6);
+ }
+});
+
+test("bundle side changes after deliberate screen movement at wide and close zoom",()=>{
+ const wire=[[0,0,0],[2,0,0]];
+ for(const scale of [26,60,180]){
+  const project=([x,y,z])=>({x:x*scale,y:z*scale,z:0});
+  const position=(pixels,last)=>parallelBundlePoint([1,0,pixels/scale],[0,1,0],wire,.02,.02,.18,last,project);
+  const side=position(1).sideSign;
+  assert.equal(position(-1,side).sideSign,side);
+  assert.equal(position(-3,side).sideSign,-side);
+ }
 });
 
 test("finishing beside a socket preserves its coordinates and waypoint normals",()=>{

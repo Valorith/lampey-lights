@@ -1,4 +1,4 @@
-import {Box3,Ray,Triangle,Vector3} from "three";
+import {Box3,Plane,Ray,Triangle,Vector3} from "three";
 import {clearWindowTrim} from "./window-mounts.js";
 const vec=a=>new Vector3(...a),up=new Vector3(0,1,0);
 const gap=.028;
@@ -9,6 +9,30 @@ const build=tris=>{
  tris.sort((a,b)=>a.center[axis]-b.center[axis]);const mid=tris.length>>1;
  return {box,left:build(tris.slice(0,mid)),right:build(tris.slice(mid))};
 };
+// Continue an existing bend on its last support plane through gaps in the
+// model. A background hit through the silhouette can be several metres away.
+export function resolveCableDrag(ray,hit,anchor,normal,viewDirection,worldPerPixel){
+ const at=new Vector3(...anchor),plane=new Plane(),intersection=new Vector3();
+ const support=normal?new Vector3(...normal).normalize():viewDirection;
+ const planeNormal=Math.abs(support.dot(ray.direction))<.2?viewDirection:support;
+ plane.setFromNormalAndCoplanarPoint(planeNormal,at);
+ if(!ray.intersectPlane(plane,intersection))return {point:anchor,normal};
+ const tolerance=Math.max(.15,Math.min(.45,worldPerPixel*8));
+ if(hit.point&&intersection.distanceTo(new Vector3(...hit.point))<=tolerance){
+  // resolveHit offsets a point out of the surface. Intersect that offset
+  // plane with the actual drag ray so an oblique wall cannot shift the grip.
+  if(hit.normal){
+   const n=new Vector3(...hit.normal);
+   plane.setFromNormalAndCoplanarPoint(n,new Vector3(...hit.point));
+   if(Math.abs(n.dot(ray.direction))>=.2&&ray.intersectPlane(plane,intersection)){
+    return {point:intersection.toArray(),normal:hit.normal};
+   }
+  }
+  return {point:hit.point,normal:hit.normal};
+ }
+ return {point:intersection.toArray(),normal};
+}
+
 export function propertySurface(meshes){
  const triangles=[],q=new Vector3(),hit=new Vector3();
  for(const mesh of meshes){
