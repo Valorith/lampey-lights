@@ -1,4 +1,4 @@
-import {Vector3} from "three";
+import {Line3,Vector3} from "three";
 import {routeLength} from "./stage.js";
 
 // Shortcuts along a wall or the ground must stay close to their support.
@@ -41,25 +41,59 @@ function fitSpans(surface,waypoints,options){
 }
 // Stored routes always use their own waypoints. Estimated controller leads may
 // try an approach from the yard when a direct path meets the porch or roof.
-export function fitCord(surface,raw,c,targetNormal){
+export function fitCord(surface,raw,c,targetNormal,guides=[]){
  const options={radius:c.width/2,normals:c.normals};
  const original=fitSpans(surface,raw,options);
  if(!c.inferred||raw.length<2)return original;
- const chord=new Vector3(...raw[0]).distanceTo(new Vector3(...raw.at(-1)));
- if(!original.obstructed&&routeLength(original)<=chord*1.45+.40)return original;
  const a=raw[0],b=raw.at(-1),out=targetNormal||surface.support(b)||[0,0,1],n=new Vector3(...out);n.y=0;
- if(n.lengthSq()<.01)n.set(0,0,1);n.normalize();
- const perpendicular=new Vector3(-n.z,0,n.x),candidates=[];
- for(const offset of [.4,1.4,2.8,4.2])for(const lateral of [0,.55,-.55]){
-  const outside=new Vector3(...b).addScaledVector(n,offset).addScaledVector(perpendicular,lateral);
-  const approach=new Vector3(...a).addScaledVector(n,offset);
-  const outer=outside.toArray(),near=[outer[0],Math.max(a[1],-.9),outer[2]];
-  candidates.push([a,approach.toArray(),near,outer,b]);
- }
- candidates.unshift([a,b]);
+ const target=new Vector3(...b),chord=target.distanceTo(new Vector3(...a));
  let best=original,bestLength=original.obstructed?Infinity:routeLength(original);
- for(const candidate of candidates){if(routeLength(candidate)>=bestLength)continue;const path=fitSpans(surface,candidate,{radius:options.radius});if(path.obstructed)continue;
-  const length=routeLength(path);if(length<bestLength){best=path;best.waypoints=candidate;bestLength=length}
- }return best;
+ function consider(candidate,limit=bestLength){
+  if(routeLength(candidate)>=limit)return null;
+  const path=fitSpans(surface,candidate,{radius:options.radius});
+  if(path.length<2||path.obstructed||routeLength(path)>=limit)return null;
+  path.waypoints=candidate;
+  return path;
+ }
+ function tryRoute(candidate){
+  const path=consider(candidate);
+  if(path){best=path;bestLength=routeLength(path)}
+ }
+ if(n.lengthSq()<.01)n.set(0,0,1);n.normalize();
+ if(bestLength>chord*1.45+.40){
+  tryRoute([a,b]);
+  // Try turning inside the box-to-light footprint before sending a lead out into the yard.
+  for(const [first,second] of [[0,1],[0,2],[1,0],[1,2],[2,0],[2,1]]){
+   const turn=[...a];turn[first]=b[first];
+   const rise=[...turn];rise[second]=b[second];
+   tryRoute([a,turn,rise,b]);
+  }
+  if(bestLength>chord*1.45+.40){
+   const perpendicular=new Vector3(-n.z,0,n.x);
+   for(const offset of [.4,1.4,2.8,4.2])for(const lateral of [0,.55,-.55]){
+    const outer=target.clone().addScaledVector(n,offset).addScaledVector(perpendicular,lateral).toArray();
+    const near=[outer[0],Math.max(a[1],-.9),outer[2]];
+    tryRoute([a,near,outer,b]);
+    tryRoute([a,new Vector3(...a).addScaledVector(n,offset).toArray(),near,outer,b]);
+   }
+  }
+ }
+ // If a traced cable already passes the destination, borrow its bends up to
+ // that span. Skip deliberate turnbacks and cap the extra cable in a shared run.
+ let shared=null,limit=bestLength+Math.min(3,bestLength*.45);
+ const line=new Line3(),closest=new Vector3(),incoming=new Vector3(),outgoing=new Vector3();
+ for(const guide of guides){
+  for(let i=2;i<guide.length;i++){
+   line.start.fromArray(guide[i-1]);line.end.fromArray(guide[i]);
+   if(line.distanceSq()<1e-8)continue;
+   incoming.copy(line.start).sub(closest.fromArray(i===2?a:guide[i-2])).normalize();
+   line.delta(outgoing).normalize();
+   if(incoming.dot(outgoing)<-.85)break;
+   if(line.closestPointToPoint(target,true,closest).distanceTo(target)>.35)continue;
+   const path=consider([a,...guide.slice(1,i),b],limit);
+   if(path){shared=path;limit=routeLength(path)}
+  }
+ }
+ return shared||best;
 }
 

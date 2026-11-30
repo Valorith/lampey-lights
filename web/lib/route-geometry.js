@@ -13,6 +13,26 @@ export function createRouteGeometry(fitted) {
  const cordFits = new WeakMap();
  const wireLists = new WeakMap();
  const recentCords = new Map();
+ const controllerGuides = new WeakMap();
+
+ function guidesFor(design, cord) {
+  if (!cord.inferred) return [];
+  if (!controllerGuides.has(design)) {
+   const groups = new Map();
+   for (const saved of design.cables || []) {
+    if (saved.points.length < 3 || saved.attachment === "free") continue;
+    const reverse = saved.to?.startsWith("d/");
+    const box = reverse ? saved.to : saved.from, light = reverse ? saved.from : saved.to;
+    if (!box?.startsWith("d/") || !light?.startsWith("f/")) continue;
+    const key = box + "/" + saved.kind;
+    if (!groups.has(key)) groups.set(key, []);
+    const points = cablePoints(saved, design);
+    groups.get(key).push(reverse ? points.reverse() : points);
+   }
+   controllerGuides.set(design, groups);
+  }
+  return controllerGuides.get(design).get(cord.from + "/" + cord.kind) || [];
+ }
 
  function placeBodies(design) {
   if (!fitted || !design) return design;
@@ -79,7 +99,8 @@ export function createRouteGeometry(fitted) {
     targetNormal = guideNormal(f.mount) || f.normal || f.normals?.[0];
    }
   }
-  const key = JSON.stringify([raw,targetNormal,c.attachment,c.style,c.sag,c.width,c.normals,!!c.inferred]);
+  const guides = guidesFor(posed,c);
+  const key = JSON.stringify([raw,targetNormal,c.attachment,c.style,c.sag,c.width,c.normals,!!c.inferred,guides]);
   const previous = recentCords.get(c.id);
   if (previous?.key === key) {
    cache.set(c,previous.path);
@@ -89,7 +110,7 @@ export function createRouteGeometry(fitted) {
   if (!fitted || c.attachment === "free") {
    path = routedPoints(raw,c.style,c.sag);
   } else {
-   const fittedPath = fitCord(fitted,raw,c,targetNormal);
+   const fittedPath = fitCord(fitted,raw,c,targetNormal,guides);
    path = fittedPath.obstructed ? fittedPath : styleWire(c,fittedPath);
    if (c.inferred) path.waypoints = fittedPath.waypoints || raw;
   }

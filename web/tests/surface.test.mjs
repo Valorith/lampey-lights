@@ -184,3 +184,29 @@ test("shortcuts respect cable thickness and keep explicitly retraced bends",()=>
  assert.deepEqual(path,points);
 });
 
+test("a controller routes companion windows along a reversed trace and keeps its lower leads by the porch",()=>{
+ const design=sample(),box={...design.devices[0],model:"ac16",point:[-3.74,-.49,1.80],normal:[0,0,1]};
+ design.devices=[box];
+ design.fixtures=["Upper front window 3","Upper front window 3","Porch window 2","Porch window 2"].map((name,i)=>{
+  const mount=windowFrames.find(frame=>frame.name===name).id;
+  return {...design.fixtures[0],id:"test-window-"+i,port:[3,6,8,9][i],type:"ac",device:box.id,mount,points:windowOutlines[mount]};
+ });
+ const light=design.fixtures[0],bends=[[-5.16,-1.18,1.71],[-5.18,-1.26,.05],[-5.17,2.8,.07]];
+ const trace={id:"trace",from:"f/"+light.id,to:"d/"+box.id,output:light.port,kind:"power",width:.04,style:"smooth",
+  points:[light.points[0],...bends.toReversed(),box.point]};
+ design.cables=[trace];
+ const geometry=createRouteGeometry(actual),wires=geometry.cables(design);
+ const companion=wires.find(c=>c.output===6),path=geometry.cable(companion,design);
+ assert.deepEqual(path.waypoints.slice(1,-1),bends);
+ assert.ok(!path.obstructed);
+ for(const c of wires.filter(c=>[8,9].includes(c.output))){
+  const routed=geometry.cable(c,design);
+  assert.ok(!routed.obstructed && routed.every(p=>p[2]<2.15),"lower output detoured into the yard");
+ }
+ const stored=geometry.editableCable(companion,design);
+ const reopened={...design,cables:[trace,JSON.parse(JSON.stringify(stored))]};
+ assert.deepEqual([...geometry.cable(reopened.cables[1],reopened)],[...path]);
+ const noGuide={...design,cables:[]},orphan=geometry.cables(noGuide).find(c=>c.output===6);
+ assert.notDeepEqual(geometry.cable(orphan,noGuide).waypoints.slice(1,-1),bends);
+});
+
