@@ -166,3 +166,21 @@ test("a ground cord crossing the sloped front lawn and driveway retaining wall s
  assert.ok(measuredLength(path)>10);
 });
 
+test("a four-waypoint porch cord takes the corner without doubling back around the posts",()=>{
+ const raw=[[-3.8,-.87,1.86],[-5.18,-1.26,.05],[-5.25,2.78,.16],[-4.38,2.99,.17]];
+ const path=fitCord(actual,raw,{width:.04,normals:[]});
+ assert.ok(!path.obstructed);
+ assert.ok(routeLength(path)<8.5);
+ for(const anchor of raw)assert.ok(path.some(p=>v(p).distanceTo(v(anchor))<.055));
+});
+
+test("shortcuts respect cable thickness and keep explicitly retraced bends",()=>{
+ const floor=block([12,.1,12],[0,-.05,0]),trim=block([.015,.09,1],[0,.045,0]);
+ const surface=propertySurface([floor,trim]);
+ assert.equal(surface.clearCableSpan([-1,.10,0],[1,.10,0],.02),false);
+ assert.equal(surface.clearCableSpan([-1,.13,0],[1,.13,0],.02),true);
+ const points=[[-2,.08,2],[2,.08,2],[-1,.08,2]];
+ const path=fitCord(surface,points,{width:.04,normals:points.map(()=>[0,1,0])});
+ assert.deepEqual(path,points);
+});
+

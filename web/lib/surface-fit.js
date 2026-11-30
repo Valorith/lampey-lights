@@ -210,6 +210,32 @@ export function propertySurface(meshes){
   const mid=a.clone().lerp(b,.5),da=a.clone().sub(mid).dot(na),db=b.clone().sub(mid).dot(nb);
   return mid.addScaledVector(na,(da-db*cos)/(1-cos*cos)).addScaledVector(nb,(db-da*cos)/(1-cos*cos));
  }
+ // A shortcut must clear the entire cable jacket, including thin trim
+ // between samples. Find the nearest point on each candidate triangle to
+ // the finite cable segment, using the same spatial index as surface fits.
+ function clearCableSpan(start,end,radius){
+  const a=vec(start),b=vec(end),delta=b.clone().sub(a),len=delta.length();
+  if(len<.0001)return true;
+  const ray=new Ray(a,delta.divideScalar(len)),r2=radius*radius;
+  const bounds=new Box3().setFromPoints([a,b]).expandByScalar(radius);
+  const hit=new Vector3(),onRay=new Vector3(),onEdge=new Vector3();
+  function intersects(node){
+   if(!bounds.intersectsBox(node.box))return false;
+   if(!node.tris)return intersects(node.left)||intersects(node.right);
+   for(const {box,tri} of node.tris){
+    if(!bounds.intersectsBox(box))continue;
+    if(ray.intersectTriangle(tri.a,tri.b,tri.c,false,hit)&&hit.distanceToSquared(a)<=len*len)return true;
+    if(tri.closestPointToPoint(a,hit).distanceToSquared(a)<r2||tri.closestPointToPoint(b,hit).distanceToSquared(b)<r2)return true;
+    const vertices=[tri.a,tri.b,tri.c];
+    for(let i=0;i<3;i++){
+     const d=ray.distanceSqToSegment(vertices[i],vertices[(i+1)%3],onRay,onEdge);
+     if(d<r2&&onRay.distanceToSquared(a)<=len*len)return true;
+    }
+   }
+   return false;
+  }
+  return !intersects(root);
+ }
  // Intersect a plane through the span with the actual triangles. Each interval
  // follows the outer envelope, including trim narrower than a regularly sampled path.
  function section(a,b,n,radius){
@@ -370,6 +396,6 @@ export function propertySurface(meshes){
    }
    const result=verified.map(p=>p.toArray());if(blockedSegments.length){result.obstructed=true;result.blockedSegments=blockedSegments}return result;
   }
-  return {support,nearest,route,cast,seat,footprint,crease,snapEdge};
+  return {support,nearest,route,cast,seat,footprint,crease,snapEdge,clearCableSpan};
 }
 
