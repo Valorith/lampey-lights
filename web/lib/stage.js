@@ -79,8 +79,15 @@ export function connected(c,id,design){return !!id&&[c.from,c.to].some(key=>key=
 export function cableVisible(c,state){
  if(!c.visible)return false;
  if(c.id===state.sel)return true;
- const filter=state.wiringFilter||"all";
- if(filter!=="all"&&filter!==cableGroup(c.kind))return false;
+ const group=cableGroup(c.kind),filter=state.wiringFilter||"all";
+ if(filter!=="all"&&filter!==group)return false;
+ if(state.sel&&group!=="data"&&state.design.devices.some(d=>d.id===state.sel)){
+  for(const end of [c.from,c.to]){
+   if(!end?.startsWith("f/"))continue;
+   const id=end.slice(2);
+   if(state.design.fixtures.some(f=>f.id===id&&f.visible===false))return false;
+  }
+ }
  if(state.sel&&connected(c,state.sel,state.design))return true;
  // Editing a generated controller lead materializes its waypoints, but the
  // stable fixture-based ID still identifies it in older saved designs.

@@ -87,3 +87,22 @@ test("deselecting a moved controller lead restores its original visibility",()=>
  assert.equal(cableVisible(explicit,{...state,wiring:false}),false);
  assert.equal(cableVisible(explicit,{...state,wiringFilter:"data"}),false);
 });
+
+test("selecting a box shows fixture leads only while the light is visible",()=>{
+ const light={id:"light",device:"box",visible:false};
+ const design={devices:[{id:"box"}],fixtures:[light]};
+ const state={design,sel:"box",mode:"select",wiring:false,wiringFilter:"all"};
+ const cable={id:"extension",kind:"power",visible:true,from:"d/box",to:"f/light"};
+ for(const kind of ["power","dc","pixel"]){
+  for(const lead of [{...cable,kind},{...cable,kind,from:cable.to,to:cable.from},{...cable,kind,inferred:true,id:"cord-light"}]){
+   assert.equal(cableVisible(lead,state),false);
+   assert.equal(cableVisible(lead,{...state,wiring:true,mode:"cable"}),false);
+   light.visible=true;
+   assert.equal(cableVisible(lead,state),true);
+   light.visible=false;
+  }
+ }
+ assert.equal(cableVisible({...cable,to:"d/supply"},state),true);
+ assert.equal(cableVisible({...cable,kind:"ethernet"},state),true);
+ assert.equal(cableVisible(cable,{...state,sel:cable.id}),true);
+});
