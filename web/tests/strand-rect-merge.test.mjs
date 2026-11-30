@@ -64,6 +64,21 @@ test("side names follow the current view for either winding, any starting corner
  }
 });
 
+test("a merged FM sign keeps its station on a rectangle and becomes a strand when its shared outline opens",()=>{
+ const design=showSchema.parse(sample());
+ const base={...design.fixtures[0],mount:"",points:[[0,0,2],[2,0,2],[2,1,2],[0,1,2],[0,0,2]],visualGroup:"window"};
+ const sign={...base,id:"linked-sign",fmFrequency:101.7,port:9};
+ const members={...design,fixtures:[base,sign]};
+ const shifted=translateRow("fixtures",base,[1,0,0]);
+ assert.equal(syncVisualGroupGeometry(members,shifted).fixtures[1].fmFrequency,101.7);
+ const opening=removeRectangleSide(base,2);
+ const sibling=syncVisualGroupGeometry(members,opening).fixtures[1];
+ assert.equal(sibling.fmFrequency,undefined);
+ assert.equal(sibling.port,9);
+ assert.equal(fixtureRectangle(sibling),null);
+ assert.deepEqual(sibling.points,opening.points);
+});
+
 test("convertToRectangle squares rough multi-point strands and clears recessed depth",()=>{
  const rough=[[0,1,1.95],[0.08,2.4,2.01],[1.1,2.9,2.04],[1.85,2.7,2.02],[1.9,1.05,1.98],[0.05,1.02,1.97]];
  const conv=convertToRectangle(rough,null,[0,0,1]);

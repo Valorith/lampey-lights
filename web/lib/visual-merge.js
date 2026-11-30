@@ -1,5 +1,6 @@
 // Visual merge: combine overlapping light fixtures into one shared visual string/shape
 // while preserving each fixture's distinct channel, patching, color, and sequence reactivity.
+import {fixtureRectangle} from "./strand-rect.js";
 
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 
@@ -97,6 +98,7 @@ function copyShapeFrom(target,row){
    mount:target.mount||"",
    icicle:target.icicle,
    openPath:target.openPath,
+   fmFrequency:row.fmFrequency&&!target.icicle&&fixtureRectangle(target)?row.fmFrequency:undefined,
    plant:undefined,endPlant:undefined,dressing:undefined
   };
  }
