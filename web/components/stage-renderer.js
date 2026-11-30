@@ -4,9 +4,10 @@ import {plantMesh} from "./plant-mesh.js";
 import {cabinetGeometry} from "./controller-mesh.js";
 import {cabinets} from "../lib/controller-layout.js";
 import {powerDirection} from "../lib/power-flow.js";
+import {bundlePowerRuns} from "../lib/power-bundles.js";
 import {connected,sceneCables,deviceBasis,wallMount,cableGroup,cableVisible} from "../lib/stage.js";
 import * as T from "three";
-import {beamDefaults,beamDirection,floodScale,lampOrigin,cablePoints,routedPoints} from "../lib/stage.js";
+import {beamDefaults,beamDirection,floodScale,lampOrigin,routeLength} from "../lib/stage.js";
 import {floodProjector,LIGHT_LAYER} from "./flood-projector.js";
 
 const up=new T.Vector3(0,1,0);
@@ -141,9 +142,11 @@ function cableObject(c,design,pathFor){
  // Sample each span independently so even a short, sharp elbow stays at its control point.
  const group=new T.Group();group.userData.entity=c.id;
  group.add(cableTube(points,c.width/2,c.color));
- const direction=powerDirection(c,design);
+ const direction=powerDirection(c,design,true);
  if(direction&&!raw.obstructed){
-  group.userData.flow={points:direction<0?[...raw].reverse():raw,width:c.width,color:c.color};
+  const route={id:c.id,points:direction<0?[...raw].reverse():raw,width:c.width,color:c.color,length:routeLength(raw)};
+  if(cableGroup(c.kind)==="power")group.userData.powerRoute=route;
+  if(powerDirection(c,design))group.userData.flow=route;
  }
  if(raw.obstructed&&raw.blockedSegments?.length){
   for(const span of raw.blockedSegments){
@@ -158,6 +161,8 @@ function cableObject(c,design,pathFor){
 function disposeGroup(group){const materials=new Set();group.traverse(o=>{if(o.userData.sharedCabinet)return;o.geometry?.dispose();if(o.material)materials.add(o.material)});materials.forEach(m=>m.dispose());group.clear()}
 export function stageRenderer(scene,pathFor){
  const props=new T.Group(),wires=new T.Group(),previewWire=new T.Group(),garden=new T.Group();scene.add(props,wires,previewWire,garden);let wireRecords=new Map(),emitters=[],faces=[],cached=new Map(),lastDesign=null,lastModel=null,previewId=null;
+ const branches=new T.Group();scene.add(branches);
+ let branchFaces=[],softwareMode=false;
  const projector=floodProjector();
  const plantObjects=new Map();
  const cabinetCache=new Map(),cabinetMaterial=new T.MeshStandardMaterial({vertexColors:true,roughness:.75});
@@ -216,36 +221,60 @@ export function stageRenderer(scene,pathFor){
   for(const d of design.devices)if(d.point&&d.visible!==false)props.add(equipment(d,cabinetCache,cabinetMaterial));
   visibilityKey=null;wireRecords=new Map(sceneCables(design).map(c=>[c.id,c]));
   for(const c of wireRecords.values())if(c.visible){const o=cableObject(c,design,pathFor);if(o)wires.add(o)}
-  if(fallback){for(const root of [props,wires,garden]){root.updateMatrixWorld(true);root.traverse(o=>{if(!o.isMesh)return;const g=o.geometry,a=g.attributes.position,ix=g.index,glow=g.attributes.strength;
+  softwareMode=fallback;
+  if(fallback)for(const root of [props,wires,garden])collectFaces(root,faces);
+ }
+ function collectFaces(root,output){
+  root.updateMatrixWorld(true);root.traverse(o=>{if(!o.isMesh)return;const g=o.geometry,a=g.attributes.position,ix=g.index,glow=g.attributes.strength;
    const p=Array.from({length:a.count},(_,i)=>new T.Vector3().fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld));
    for(let i=0;i<(ix?.count||a.count);i+=3){const [j,k,l]=[i,i+1,i+2].map(x=>ix?ix.getX(x):x);
     const leaf=g.attributes.color;
     const tint=leaf?new T.Color().fromBufferAttribute(leaf,j):null;
-    faces.push({a:p[j],b:p[k],c:p[l],day:tint?.getHexString(),night:tint?.multiplyScalar(.42).getHexString(),material:o.material,object:o,wiring:root===wires,glow:glow?(glow.getX(j)+glow.getX(k)+glow.getX(l))/3:null})}
-  })}}
+    output.push({a:p[j],b:p[k],c:p[l],day:tint?.getHexString(),night:tint?.multiplyScalar(.42).getHexString(),material:o.material,object:o,wiring:root===wires||root===branches,glow:glow?(glow.getX(j)+glow.getX(k)+glow.getX(l))/3:null})}
+  });
  }
  function update(state,color,time){const selCable=wireRecords.has(state.sel),drawing=state.mode==="cable";wires.visible=state.wiring||selCable||drawing||!!state.design?.devices.some(d=>d.id===state.sel);
   const filter=state.wiringFilter||"all";
   if(visibilityKey!==state.design||visibilitySel!==state.sel||visibilityWiring!==state.wiring||visibilityFilter!==filter||visibilityMode!==state.mode){visibilityKey=state.design;visibilitySel=state.sel;visibilityWiring=state.wiring;visibilityFilter=filter;visibilityMode=state.mode;
-  flowPaths=[];
+  flowPaths=[];disposeGroup(branches);branchFaces=[];
+  const visiblePower=[];
   const hasBox=state.design.devices.some(d=>d.id===state.sel);
   for(const g of wires.children){const c=wireRecords.get(g.userData.entity);if(!c)continue;const focus=c.id===state.sel||connected(c,state.sel,state.design);g.visible=cableVisible(c,state)&&c.id!==previewId;const mat=g.children[0].material;
-   const power=cableGroup(c.kind)==="power";
+   const power=cableGroup(c.kind)==="power";mat.visible=true;
    mat.color.set(c.color).multiplyScalar(hasBox&&!focus?.26:power?.56:focus?1.55:1);
-   if(wires.visible&&g.visible&&g.userData.flow&&(power||(hasBox&&focus)))flowPaths.push(g.userData.flow);
-  }}
+   if(!wires.visible||!g.visible)continue;
+   if(g.userData.powerRoute)visiblePower.push(g);
+   else if(g.userData.flow&&hasBox&&focus)flowPaths.push(g.userData.flow);
+  }
+  // Prefer a live cable to carry the shared pulse, and show a selected cable
+  // on its own trace when choosing between otherwise equivalent owners.
+  const priority=g=>(g.userData.flow?4:0)+(g.userData.entity===state.sel?2:0)+(connected(wireRecords.get(g.userData.entity),state.sel,state.design)?1:0);
+  visiblePower.sort((a,b)=>priority(b)-priority(a));
+  const bundled=bundlePowerRuns(visiblePower.map(g=>g.userData.powerRoute));
+  for(const g of visiblePower){
+   const {powerRoute:route,flow}=g.userData,pieces=bundled.get(route.id);
+   if(!pieces){if(flow)flowPaths.push(flow);continue}
+   const material=g.children[0].material;material.visible=false;
+   for(const piece of pieces){
+    const tube=cableTube(piece.points.map(vector),route.width/2,material.color);
+    tube.userData.entity=route.id;branches.add(tube);
+    if(flow)flowPaths.push({...flow,...piece});
+   }
+  }
+  if(softwareMode)collectFaces(branches,branchFaces);
+  }
   for(const {f,mat,lens,light} of emitters){const c=color(f,0,time,state.play);mat.uniforms.tint.value.copy(c);mat.uniforms.gain.value=state.night?1:.62;lens.color.copy(c);
    const u=projector.entry(light)?.material.uniforms;if(u){u.tint.value.copy(c);u.gain.value=mat.uniforms.gain.value}}
  }
- function software(out,screen,night){for(const f of faces){if(f.wiring&&(!wires.visible||!f.object.parent.visible))continue;const a=screen(f.a),b=screen(f.b),c=screen(f.c);if(a.z< -1||a.z>1)continue;
+ function software(out,screen,night){for(const list of [faces,branchFaces])for(const f of list){if(f.wiring&&(!wires.visible||!f.object.parent.visible||!f.material.visible))continue;const a=screen(f.a),b=screen(f.b),c=screen(f.c);if(a.z< -1||a.z>1)continue;
   const mat=f.material,fill=(night?f.night:f.day)??(mat.color||mat.uniforms.tint.value).getHexString();out.push({a,b,c,z:(a.z+b.z+c.z)/3,fill:"#"+fill,alpha:f.glow===null?1:f.glow*mat.uniforms.gain.value})}}
- function pick(ray){const hits=ray.intersectObjects(wires.visible?[props,wires,garden]:[props,garden],true);
-  for(const hit of hits){if(!hit.object.visible||!hit.object.parent.visible)continue;for(let o=hit.object;o;o=o.parent){if(o.userData.entity)return {id:o.userData.entity,distance:hit.distance}}}return null}
+ function pick(ray){const hits=ray.intersectObjects(wires.visible?[props,branches,wires,garden]:[props,garden],true);
+  for(const hit of hits){if(!hit.object.visible||!hit.object.parent.visible||hit.object.material?.visible===false)continue;for(let o=hit.object;o;o=o.parent){if(o.userData.entity)return {id:o.userData.entity,distance:hit.distance}}}return null}
  function bushEnvelope(id){
   const group=plantObjects.get(id);
   if(!group||group.userData.kind!=="shrub")return null;
   return group.userData.envelope??=canopyEnvelope(group.children[0].geometry.attributes.position.array);
  }
- return {sync,update,software,pick,bushEnvelope,setPreviewCable,clearPreviewCable,shadows:projector.shadows,overlay:projector.overlay,flowPaths:()=>flowPaths,surfaces:()=>garden.children.flatMap(g=>g.children),dispose(){disposeGroup(props);disposeGroup(wires);disposeGroup(previewWire);disposeGroup(garden);for(const geo of cabinetCache.values())geo.dispose();cabinetCache.clear();cabinetMaterial.dispose();projector.dispose();cached.clear();scene.remove(props,wires,previewWire,garden)}};
+ return {sync,update,software,pick,bushEnvelope,setPreviewCable,clearPreviewCable,shadows:projector.shadows,overlay:projector.overlay,flowPaths:()=>flowPaths,surfaces:()=>garden.children.flatMap(g=>g.children),dispose(){disposeGroup(props);disposeGroup(wires);disposeGroup(branches);disposeGroup(previewWire);disposeGroup(garden);for(const geo of cabinetCache.values())geo.dispose();cabinetCache.clear();cabinetMaterial.dispose();projector.dispose();cached.clear();scene.remove(props,wires,branches,previewWire,garden)}};
 }
 

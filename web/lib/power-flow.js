@@ -2,7 +2,7 @@ import {cableGroup} from "./stage.js";
 
 // A positive direction follows the stored route. Old drawings can have
 // their device at either end. An outlet or supply feeds a controller.
-export function powerDirection(cable,design){
+export function powerDirection(cable,design,includeOff=false){
  const {from,to,output}=cable;
  if(cableGroup(cable.kind)!=="power"&&cable.kind!=="pixel")return 0;
  const device=end=>design.devices.find(d=>"d/"+d.id===end);
@@ -12,7 +12,7 @@ export function powerDirection(cable,design){
  const source=reverse?end:start,load=reverse?from:to;
  const fixture=design.fixtures.find(f=>"f/"+f.id===load);
  const port=output??(source&&fixture?.device===source.id?fixture.port:null);
- if(port&&source?.offPorts?.includes(port))return 0;
+ if(!includeOff&&port&&source?.offPorts?.includes(port))return 0;
  return reverse?-1:1;
 }
 

@@ -19,8 +19,8 @@ export function powerFlowOverlay(host){
   const content=document.createDocumentFragment(),now=performance.now()/1000;
   for(const route of routes){
    const {length,spans}=visibleFlowSpans(route.points,p=>project(p,route.width));
-   const interval=Math.max(1.7,Math.min(3.4,length)),duration=interval/.72;
-   const tail=Math.min(.8,length*.45);
+   const routeLength=route.length??length,interval=Math.max(1.7,Math.min(3.4,routeLength)),duration=interval/.72;
+   const tail=Math.min(.8,routeLength*.45);
    for(const span of spans){
     const length=span.end-span.start;
     const d=span.screen.map(({x,y},i)=>(i?"L":"M")+x.toFixed(1)+" "+y.toFixed(1)).join("");
@@ -34,7 +34,7 @@ export function powerFlowOverlay(host){
      path.setAttribute("stroke-dasharray",dash+" "+(interval-dash));
      // SVG dash offset increases towards the source. The leading tips of
      // all four strokes coincide even when a wall divides the visible path.
-     const offset=span.start+dash;
+     const offset=(route.offset||0)+span.start+dash;
      path.setAttribute("stroke-dashoffset",String(offset));
      path.style.setProperty("--flow-start",String(offset));
      path.style.setProperty("--flow-end",String(offset-interval));
