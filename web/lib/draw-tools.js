@@ -27,6 +27,33 @@ export function planeBasis(normal,right=[1,0,0]){
  if(size(u)<.15){u=sub(right,n.map(c=>c*dot(right,n)));if(size(u)<.01)u=[1,0,0]}
  u=unit(u);return {u,v:unit(cross(n,u)),n};
 }
+// Circles drawn on the model are saved as closed paths, including in older designs.
+// Use their own plane and first bulb so the star follows the same mount and wiring direction.
+export function starFromCircle(points,normalHint){
+ if(points.length<9||size(sub(points[0],points.at(-1)))>.01)return null;
+ const ring=points.slice(0,-1);
+ const center=[0,1,2].map(axis=>ring.reduce((sum,p)=>sum+p[axis],0)/ring.length);
+ const spokes=ring.map(p=>sub(p,center));
+ const radius=spokes.reduce((sum,p)=>sum+size(p),0)/ring.length;
+ if(radius<.015||spokes.some(p=>Math.abs(size(p)-radius)>radius*.12))return null;
+ const area=[0,0,0];
+ for(let i=0;i<spokes.length;i++){
+  const face=cross(spokes[i],spokes[(i+1)%spokes.length]);
+  for(let axis=0;axis<3;axis++)area[axis]+=face[axis];
+ }
+ if(size(area)<radius*radius)return null;
+ const n=unit(area);
+ if(spokes.some(p=>Math.abs(dot(p,n))>radius*.04))return null;
+ const u=unit(move(spokes[0],n,-dot(spokes[0],n))),v=cross(n,u);
+ const outline=Array.from({length:10},(_,i)=>{
+  const angle=i*Math.PI/5,r=i%2?radius*.45:radius;
+  return round(move(center,u,r*Math.cos(angle),v,r*Math.sin(angle)));
+ });
+ outline.push([...outline[0]]);
+ const surface=normalHint&&dot(normalHint,n)<0?n.map(value=>-value):n;
+ return {points:outline,normals:outline.map(()=>round(surface))};
+}
+
 // Compass angle that turns a flat prop to face out of a wall; null on the ground or a roof.
 export function wallYaw(normal){
  if(!normal||Math.abs(normal[1])>=.55)return null;

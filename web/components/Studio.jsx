@@ -19,10 +19,11 @@ import {defaultCable,sceneCables,cablePoints,cableKinds,dataCableKind,measuredLe
 import {tidyWaypoints} from "../lib/line-handles.js";
 import {Network,Patch,saveFile,exportPatch} from "./records";
 import {I,Tool,Kbd,Toaster,useToasts,usePref} from "./ui-kit";
+import {TransformMenu,TransformAction,TransformSection,DropLengths,SizeAndRotation} from "./transform-menu";
 import {SceneList} from "./scene-list";
 import {CommandPalette,Shortcuts} from "./command-palette";
 import {DrawBar,PropBar,strandPresets,presetSpacing,toolKeys} from "./draw-bar";
-import {drawTools,toolDefaults,lightCount,seriesName,wallYaw} from "../lib/draw-tools";
+import {drawTools,toolDefaults,lightCount,seriesName,wallYaw,starFromCircle} from "../lib/draw-tools";
 import {applyRows,copyRows,findRow,pasteRows,removeRows,selectionCentre,setIcicleDrop,transformRows,translateRow} from "../lib/selection.js";
 import {convertToRectangle,detectRectangle,nearestWindowMount} from "../lib/strand-rect.js";
 import {isIcicle,toIcicle,icicleDrops,defaultDrop} from "../lib/icicle.js";
@@ -131,7 +132,6 @@ export default function Studio(){
   const ids=many&&selection.includes(prop.row.id)?selection:[prop.row.id];
   store.change(current=>transformRows(current,ids,operation,amount),operation+"/"+ids.join(","));
  }
- function cycleDrops(rows){const drop=icicleDrops[(icicleDrops.indexOf(rows[0].row.icicle)+1)%icicleDrops.length];store.change(current=>setIcicleDrop(current,rows.map(r=>r.row.id),drop))}
  function propDrop(prop,rows){
   // Skip any item that changed underneath the drag; the rest still land.
   let nextDesign=null;
@@ -170,13 +170,13 @@ export default function Studio(){
  }
  function makeIcicle(fx){
   if(!fx||fx.locked)return;
+  if(!fx.points.length){upsert("fixtures",{...fx,icicle:defaultDrop});return}
   const flat=toIcicle(fx.points,fx.normals);if(!flat)return;
   const next=upsert("fixtures",{...fx,points:flat.points,normals:flat.normals,mount:"",icicle:defaultDrop});
   toast("Converted to icicles · drag either end",{kind:"success",id:"icicle",action:{label:"Undo",run:()=>{store.undo();settle()}}});
   offerMerge(next,fx.id);
  }
  function makeStrand(fx){if(fx&&!fx.locked){const {icicle,...row}=fx;void icicle;upsert("fixtures",row)}}
- function cycleDrop(fx){if(fx&&!fx.locked)upsert("fixtures",{...fx,icicle:icicleDrops[(icicleDrops.indexOf(fx.icicle)+1)%icicleDrops.length]})}
  // Strand conversions for agents; `drop` is the longest icicle in inches.
  function convertStrand(key,to,drop){
   const fx=design.fixtures.find(x=>x.id===key);if(!fx||fx.locked)return;
@@ -445,6 +445,7 @@ export default function Studio(){
  const exportProject=()=>{saveFile(design.name+".json",JSON.stringify(design,null,2),"application/json");toast("Exported "+design.name,{kind:"success"})};
 
  keys.current=e=>{
+  if(e.defaultPrevented||e.target.closest?.('[role="menu"]'))return;
   const mod=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
   if(mod&&k==="k"){e.preventDefault();if(dialog?.kind==="palette")close();else if(!dialog)dlg({kind:"palette"});return}
   if(dialog||e.target.closest?.("input,textarea,select,[contenteditable=true]"))return;
@@ -483,7 +484,11 @@ export default function Studio(){
   if(run){e.preventDefault();run()}
  };
 
- const controllerProps=d&&{box:d,routes,design,issues,lockButton,toggleVisible:toggleSelection,save:v=>upsert("devices",{...d,name:v.name,model:v.model,unit:v.unit,net:v.net,ip:v.ip,portCount:v.portCount}),close:()=>{close();pick("")},edit:()=>box(d),move:()=>begin(d,"box"),details:()=>dlg({kind:"controller"}),route:routeOutput,routeData:parent=>routeDataLink(d,parent),routePower:()=>routeBoxCable(d,"power"),routeDataNew:()=>routeBoxCable(d,"data"),selectCable:focusCable,editCable:c=>cableForm(c,true),assign:(id,port)=>{const result=planPatch(design,id,d.id,port);if(result.error)setError(result.error);else store.change(applyPatch(design,result.fixture))},toggle:port=>{const ports=d.offPorts||[];upsert("devices",{...d,offPorts:ports.includes(port)?ports.filter(n=>n!==port):[...ports,port]})}};
+ const sizeAndRotation=activeProp&&<SizeAndRotation onTransform={(op,amount)=>propTransform(activeProp,op,amount)}/>;
+ const controllerProps=d&&{box:d,transform:<TransformMenu disabled={d.locked||!canEdit}>
+  <TransformAction icon="pin" onSelect={()=>begin(d,"box")}>{d.point?"Move":"Place"}</TransformAction>
+  {sizeAndRotation}
+ </TransformMenu>,routes,design,issues,lockButton,toggleVisible:toggleSelection,save:v=>upsert("devices",{...d,name:v.name,model:v.model,unit:v.unit,net:v.net,ip:v.ip,portCount:v.portCount}),close:()=>{close();pick("")},edit:()=>box(d),details:()=>dlg({kind:"controller"}),route:routeOutput,routeData:parent=>routeDataLink(d,parent),routePower:()=>routeBoxCable(d,"power"),routeDataNew:()=>routeBoxCable(d,"data"),selectCable:focusCable,editCable:c=>cableForm(c,true),assign:(id,port)=>{const result=planPatch(design,id,d.id,port);if(result.error)setError(result.error);else store.change(applyPatch(design,result.fixture))},toggle:port=>{const ports=d.offPorts||[];upsert("devices",{...d,offPorts:ports.includes(port)?ports.filter(n=>n!==port):[...ports,port]})}};
  const historyAdd=r=>edit(null,{name:r[1]||r[0],reference:r[0],zone:/porch|driveway/i.test(r[2])?r[2]:"Unsorted",notes:r[2],state:/bad|unknown|something plugged/i.test(r.join(" "))?"Needs check":"Planned",type:/pixie/i.test(r.join(" "))?"pixel":/floo[d t]|Box 28/i.test(r.join(" "))?"dc":"ac",shape:/floo[d t]|Box 28/i.test(r.join(" "))?"flood":/pixie arch/i.test(r.join(" "))?"arch":"run",points:[],color:/blue/i.test(r[1])?"#88bbff":/red/i.test(r[1])?"#ff7773":"#ffd394"});
  const modeText={draw:"Click along the surface to draw the strand",box:"Click a surface to place the equipment",plant:"Click the ground to place the planting",aim:"Click where the beam should land",cable:"Click along the house or yard · Shift level/plumb · Alt free",edit:"Drag dots to reshape · Hover line to add bend · Double-click dot to remove",prop:"Click a surface to place the fixture"}[mode]||"Click a surface";
  const points=mode==="draw"?draft.length:mode==="cable"?cableDraft.length:null;
@@ -557,10 +562,69 @@ export default function Studio(){
    {!ready&&<div className="loading" role="status"><Bulbs/>Loading property</div>}
    {mode==="select"&&d&&!many&&<Controller key={d.id} {...controllerProps}/>}
    <div className="stageBottom">
-    {many&&mode==="select"&&(()=>{const rows=rowsFor(selection),locks=rows.filter(r=>r.group!=="cables"),locked=locks.length>0&&locks.every(r=>r.row.locked),shown=rows.some(r=>r.row.visible!==false),fxRows=rows.filter(r=>r.group==="fixtures"&&r.row.points.length&&!r.row.plant),sameShape=fxRows.length>=2&&fxRows.every(r=>r.row.shape===fxRows[0].row.shape),anyMerged=fxRows.some(r=>r.row.visualGroup),allOneGroup=sameShape&&fxRows[0].row.visualGroup&&fxRows.every(r=>r.row.visualGroup===fxRows[0].row.visualGroup);const icicles=fxRows.filter(r=>isIcicle(r.row)&&!r.row.locked);return <div className="selection" key="many"><span className="selIcon"><I n="layers"/></span><div className="selText"><strong>{rows.length} selected</strong><small>{describeRows(rows)}</small></div>{sameShape&&!allOneGroup&&<button data-tip="Combine into one visual string · channels stay distinct" onClick={()=>mergeVisually(fxRows.map(r=>r.row.id),fxRows[0].row.id)}><I n="layers" size={15}/>Merge visually</button>}{anyMerged&&<button onClick={()=>unmergeVisually(fxRows.map(r=>r.row.id))}>Unmerge</button>}{icicles.length>1&&<button data-tip="Icicle length · all selected" onClick={()=>cycleDrops(icicles)}><I n="icicles" size={15}/>{Math.round(icicles[0].row.icicle/.0254)}″</button>}<span className="divider"/>{locks.length>0&&<Tool n={locked?"lock":"unlock"} label={locked?"Unlock all":"Lock all"} action={()=>lockMany(!locked)}/>}<Tool n="target" label="Frame in view" tip="Frame · F" action={()=>frame()}/><Tool n="copy" label="Duplicate" tip="Duplicate · Ctrl D" action={duplicateMany}/><Tool n={shown?"eye":"eyeOff"} label={shown?"Hide":"Show"} tip={(shown?"Hide":"Show")+" · H"} action={toggleSelection}/><Tool n="trash" label="Remove" tip="Remove · Del" className="dangerTool" action={removeMany}/><Tool n="x" label="Deselect" tip="Deselect · Esc" action={()=>pick("")}/></div>})()}
-    {!many&&f&&mode==="select"&&(()=>{const splitMatch=/^(.+?)\s*·\s*S\d+$/.exec(f.name);const siblings=splitMatch?design.fixtures.filter(x=>x.visible&&x.points.length&&x.name.startsWith(splitMatch[1]+" · S")):[];const isRect=f.shape==="run"&&!f.plant&&f.points.length>=2&&!!detectRectangle(f.points,f.normals);const nearWin=f.shape==="run"&&!f.plant&&f.points.length>=2&&!f.mount&&!isIcicle(f)?nearestWindowMount(f.points):null;const merged=visualGroupMembers(design,f);const overlap=!f.plant&&f.points.length?findOverlappingFixture(design,f.id):null;return <div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}{merged.length>1?` · Merged (${merged.length})`:""}</small></div>{merged.length>1&&<div className="mergePills" role="group" aria-label="Merged channels">{merged.map(m=><button key={m.id} type="button" className={m.id===f.id?"on":""} data-tip={m.name} onClick={()=>pick(m.id)}><i className="lamp" style={{"--c":m.color}}/></button>)}<button type="button" data-tip="Separate merged strands" onClick={()=>unmergeVisually([f.id])}>Unmerge</button></div>}{overlap&&<button className="primary" data-tip={"Combine visually with "+overlap.name} onClick={()=>mergeVisually([f.id,overlap.id],overlap.id)}><I n="layers" size={15}/>Merge visually</button>}{siblings.length>1&&<button onClick={()=>choose(siblings.map(x=>x.id))}><I n="layers" size={15}/>Select all {siblings.length}</button>}{isIcicle(f)?<><button disabled={f.locked} data-tip="Icicle length" onClick={()=>cycleDrop(f)}><I n="icicles" size={15}/>{Math.round(f.icicle/.0254)}″</button><button disabled={f.locked} data-tip="Back to a plain strand" onClick={()=>makeStrand(f)}><I n="strand" size={15}/>Strand</button></>:f.shape==="run"&&!f.plant&&f.points.length>=1&&<button disabled={f.locked} data-tip="Hang as icicles · drag either end" onClick={()=>makeIcicle(f)}><I n="icicles" size={15}/>Icicles</button>}{f.shape==="run"&&!f.plant&&f.points.length>=2&&!isRect&&!isIcicle(f)&&<button disabled={f.locked} data-tip="Convert to 4-sided rectangle · drag any side" onClick={()=>makeRectangle(f)}><I n="rect" size={15}/>Make rectangle</button>}{nearWin&&<button disabled={f.locked} data-tip={"Snap to "+nearWin.name} onClick={()=>fitToWindow(f,nearWin)}><I n="magnet" size={15}/>Fit window</button>}<button onClick={()=>edit(f)}><I n="edit" size={15}/>Edit</button>{f.shape==="flood"&&f.points.length>0&&<button onClick={()=>begin(f,"aim")}><I n="target" size={15}/>Aim</button>}{f.plant&&<button onClick={()=>plantLights(null,f)}>Mounting</button>}{f.points.length>0&&!f.plant?<button disabled={f.locked} onClick={()=>setMode("edit")}><I n="move" size={15}/>Move points</button>:!f.points.length&&<button className="primary" onClick={()=>begin(f,f.shape==="run"?"draw":"prop")}><I n="pin" size={15}/>Place</button>}{tail(f,"fixtures",!f.plant)}</div>})()}
-    {!many&&mode==="select"&&p&&<div className="selection" key={p.id}><span className="selIcon"><I n="tree"/></span><div className="selText"><strong>{p.name}</strong><small>{species[p.kind]} · {feet(p.height)}</small></div><button onClick={()=>plantLights(p)}><I n="strand" size={15}/>Mount lights</button><button onClick={()=>dlg({kind:"plant",v:p})}><I n="edit" size={15}/>Edit</button><button disabled={p.locked} onClick={()=>begin(p,"plant")}><I n="move" size={15}/>Move</button>{tail(p,"plants",true)}</div>}
-    {!many&&mode==="select"&&c&&(()=>{const cPath=routes?.cable(c,design),blocked=!!cPath?.obstructed,editable=routes?.editableCable(c,design)??c,ptSelected=activePt?.id===c.id,styles=["corners","smooth","hanging"],nextStyle=styles[(styles.indexOf(c.style)+1)%styles.length],styleLabel={corners:"Straight",smooth:"Smooth",hanging:"Hanging"}[c.style]||"Straight";return <div className="selection" key={c.id}><i className="wire big" style={{"--c":blocked?"#ff5a67":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{blocked?"Clips model · pull red span around corner":(c.inferred?"Estimated · ":"")+cordLabel(c,cPath)+" · "+cableKinds[c.kind].name}</small></div><button onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><button data-tip="Switch route shape" onClick={()=>upsert("cables",{...editable,style:nextStyle})}>{styleLabel}</button><button onClick={()=>begin(editable,"cable")}><I n="cable" size={15}/>Redraw</button>{editable.points.length>2&&<button onClick={()=>tidyCable(c)}>Tidy</button>}{ptSelected&&<button className="danger" onClick={()=>engine.current?.removeSelectedWaypoint()}>Remove pt</button>}{tail(c,c.inferred?null:"cables",false)}</div>})()}
+    {many&&mode==="select"&&(()=>{const rows=rowsFor(selection),locks=rows.filter(r=>r.group!=="cables"),locked=locks.length>0&&locks.every(r=>r.row.locked),shown=rows.some(r=>r.row.visible!==false),fxRows=rows.filter(r=>r.group==="fixtures"&&r.row.points.length&&!r.row.plant&&!r.row.locked),sameShape=fxRows.length>=2&&fxRows.every(r=>r.row.shape===fxRows[0].row.shape),anyMerged=fxRows.some(r=>r.row.visualGroup),allOneGroup=sameShape&&fxRows[0].row.visualGroup&&fxRows.every(r=>r.row.visualGroup===fxRows[0].row.visualGroup);const icicles=fxRows.filter(r=>isIcicle(r.row));const rigid=rows.map(r=>sceneProp(design,r.row.id)).find(prop=>prop&&!prop.row.locked);return <div className="selection" key="many"><span className="selIcon"><I n="layers"/></span><div className="selText"><strong>{rows.length} selected</strong><small>{describeRows(rows)}</small></div>
+     {(sameShape||anyMerged||icicles.length>1||rigid)&&<TransformMenu disabled={!canEdit}>
+      {sameShape&&!allOneGroup&&<TransformAction icon="layers" onSelect={()=>mergeVisually(fxRows.map(r=>r.row.id),fxRows[0].row.id)}>Merge visually</TransformAction>}
+      {anyMerged&&<TransformAction icon="layers" onSelect={()=>unmergeVisually(fxRows.map(r=>r.row.id))}>Unmerge</TransformAction>}
+      {icicles.length>1&&<DropLengths value={icicles.every(r=>r.row.icicle===icicles[0].row.icicle)?icicles[0].row.icicle:null} onChange={drop=>store.change(current=>setIcicleDrop(current,icicles.map(r=>r.row.id),drop))}/>}
+      {rigid&&<SizeAndRotation onTransform={(op,amount)=>propTransform(rigid,op,amount)}/>}
+     </TransformMenu>}
+     <span className="divider"/>{locks.length>0&&<Tool n={locked?"lock":"unlock"} label={locked?"Unlock all":"Lock all"} action={()=>lockMany(!locked)}/>}<Tool n="target" label="Frame in view" tip="Frame · F" action={()=>frame()}/><Tool n="copy" label="Duplicate" tip="Duplicate · Ctrl D" action={duplicateMany}/><Tool n={shown?"eye":"eyeOff"} label={shown?"Hide":"Show"} tip={(shown?"Hide":"Show")+" · H"} action={toggleSelection}/><Tool n="trash" label="Remove" tip="Remove · Del" className="dangerTool" action={removeMany}/><Tool n="x" label="Deselect" tip="Deselect · Esc" action={()=>pick("")}/></div>})()}
+    {!many&&f&&mode==="select"&&(()=>{
+     const splitMatch=/^(.+?)\s*·\s*S\d+$/.exec(f.name);
+     const siblings=splitMatch?design.fixtures.filter(x=>x.visible&&x.points.length&&x.name.startsWith(splitMatch[1]+" · S")):[];
+     const strand=f.shape==="run"&&!f.plant;
+     const isRect=strand&&!!detectRectangle(f.points,f.normals);
+     const star=strand&&!isIcicle(f)?starFromCircle(f.points,f.normals?.find(Boolean)||f.normal):null;
+     const nearWin=strand&&f.points.length>=2&&!f.mount&&!isIcicle(f)?nearestWindowMount(f.points):null;
+     const merged=visualGroupMembers(design,f);
+     const overlap=!f.plant&&f.points.length?findOverlappingFixture(design,f.id):null;
+     return <div className="selection" key={f.id}><i className="lamp big" style={{"--c":f.color}}/><div className="selText"><strong>{f.name}</strong><small>{patchText(f,design)} · {f.count} lights{f.shape==="run"&&f.points.length>1?" · "+(strandMeters===null?"Unmeasured":feet(strandMeters)):""}{merged.length>1?` · Merged (${merged.length})`:""}</small></div>{merged.length>1&&<div className="mergePills" role="group" aria-label="Merged channels">{merged.map(m=><button key={m.id} type="button" className={m.id===f.id?"on":""} data-tip={m.name} onClick={()=>pick(m.id)}><i className="lamp" style={{"--c":m.color}}/></button>)}</div>}
+     {siblings.length>1&&<button onClick={()=>choose(siblings.map(x=>x.id))}><I n="layers" size={15}/>Select all {siblings.length}</button>}
+     <TransformMenu disabled={f.locked||!canEdit}>
+      {f.shape==="wreath"&&<TransformSection>
+       <TransformAction icon="star" onSelect={()=>upsert("fixtures",{...f,shape:"star"})}>Star</TransformAction>
+      </TransformSection>}
+      {strand&&<TransformSection>
+       {star&&<TransformAction icon="star" onSelect={()=>upsert("fixtures",{...f,...star,mount:""})}>Star</TransformAction>}
+       {isIcicle(f)
+        ?<TransformAction icon="strand" onSelect={()=>makeStrand(f)}>Plain strand</TransformAction>
+        :<TransformAction icon="icicles" onSelect={()=>makeIcicle(f)}>Icicles</TransformAction>}
+       {!isRect&&f.points.length>=2&&<TransformAction icon="rect" onSelect={()=>convertStrand(f.id,"rectangle")}>Rectangle</TransformAction>}
+       {!f.points.length&&<TransformAction icon="rect" onSelect={()=>{begin({...f,icicle:undefined},"draw");chooseTool("rect")}}>Draw rectangle</TransformAction>}
+       {isRect&&!isIcicle(f)&&<TransformAction icon="line" onSelect={()=>upsert("fixtures",{...f,mount:"",points:f.points.slice(0,2),normals:f.normals?.slice(0,2)})}>Straight strand</TransformAction>}
+       {nearWin&&<TransformAction icon="magnet" onSelect={()=>fitToWindow(f,nearWin)}>Fit to {nearWin.name}</TransformAction>}
+      </TransformSection>}
+      {isIcicle(f)&&<DropLengths value={f.icicle} onChange={icicle=>upsert("fixtures",{...f,icicle})}/>}
+      <TransformSection>
+       {f.plant?<TransformAction icon="tree" onSelect={()=>plantLights(null,f)}>Mounting…</TransformAction>
+        :!f.points.length?<TransformAction icon="pin" onSelect={()=>begin(f,f.shape==="run"?"draw":"prop")}>Place on model</TransformAction>
+        :f.shape==="run"?<TransformAction icon="move" onSelect={()=>setMode("edit")}>Move points</TransformAction>
+        :<TransformAction icon="move" onSelect={()=>begin(f,"prop")}>Move on model</TransformAction>}
+       {f.shape==="flood"&&f.points.length>0&&<TransformAction icon="target" onSelect={()=>begin(f,"aim")}>Aim floodlight</TransformAction>}
+       <TransformAction icon="settings" onSelect={()=>dlg({kind:"fixture",existing:true,v:f,transform:true})}>Shape &amp; placement…</TransformAction>
+      </TransformSection>
+      {sizeAndRotation}
+      {(overlap||merged.length>1)&&<TransformSection>
+       {overlap&&<TransformAction icon="layers" onSelect={()=>mergeVisually([f.id,overlap.id],overlap.id)}>Merge with {overlap.name}</TransformAction>}
+       {merged.length>1&&<TransformAction icon="layers" onSelect={()=>unmergeVisually([f.id])}>Unmerge</TransformAction>}
+      </TransformSection>}
+     </TransformMenu>
+     <button onClick={()=>edit(f)}><I n="edit" size={15}/>Edit</button>{tail(f,"fixtures",!f.plant)}</div>})()}
+    {!many&&mode==="select"&&p&&<div className="selection" key={p.id}><span className="selIcon"><I n="tree"/></span><div className="selText"><strong>{p.name}</strong><small>{species[p.kind]} · {feet(p.height)}</small></div><button onClick={()=>plantLights(p)}><I n="strand" size={15}/>Mount lights</button><button onClick={()=>dlg({kind:"plant",v:p})}><I n="edit" size={15}/>Edit</button><TransformMenu disabled={p.locked||!canEdit}>
+      <TransformAction icon="move" onSelect={()=>begin(p,"plant")}>Move on model</TransformAction>
+      {sizeAndRotation}
+      <TransformAction icon="settings" onSelect={()=>dlg({kind:"plant",v:p,transform:true})}>Shape &amp; dimensions…</TransformAction>
+     </TransformMenu>{tail(p,"plants",true)}</div>}
+    {!many&&mode==="select"&&c&&(()=>{const cPath=routes?.cable(c,design),blocked=!!cPath?.obstructed,editable=routes?.editableCable(c,design)??c,ptSelected=activePt?.id===c.id;return <div className="selection" key={c.id}><i className="wire big" style={{"--c":blocked?"#ff5a67":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{blocked?"Clips model · pull red span around corner":(c.inferred?"Estimated · ":"")+cordLabel(c,cPath)+" · "+cableKinds[c.kind].name}</small></div><button onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><TransformMenu disabled={!canEdit}>
+      <TransformSection>{Object.entries({corners:"Straight",smooth:"Smooth",hanging:"Hanging"}).map(([style,name])=>
+       <TransformAction key={style} icon={style===(c.style||"corners")?"check":"path"} disabled={style===(c.style||"corners")} onSelect={()=>upsert("cables",{...editable,style})}>{name}</TransformAction>)}</TransformSection>
+      <TransformSection>
+       <TransformAction icon="draw" onSelect={()=>begin(editable,"cable")}>Redraw route</TransformAction>
+       {editable.points.length>2&&<TransformAction icon="route" onSelect={()=>tidyCable(c)}>Tidy route</TransformAction>}
+       {ptSelected&&<TransformAction icon="minus" onSelect={()=>engine.current?.removeSelectedWaypoint()}>Remove point</TransformAction>}
+      </TransformSection>
+     </TransformMenu>{tail(c,c.inferred?null:"cables",false)}</div>})()}
     {lor.activeSeq&&mode==="select"&&<div className="showFloat">
      <button className={lor.playing?"primary":""} onClick={()=>lor.setPlaying(p=>!p)} aria-label={lor.playing?"Pause show":"Play show"}><I n={lor.playing?"pause":"play"} size={13}/></button>
      <Tool n="stop" label="Stop show" action={lor.stop}/>
@@ -586,7 +650,7 @@ export default function Studio(){
      <button data-tip="Esc" onClick={reset}>{mode==="edit"?"Done":"Cancel"}</button>
     </>}</div>}
    </div>
-   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag a box to multi-select · Shift adds":many?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn all":f&&f.shape==="run"&&!f.plant&&!f.locked?(isIcicle(f)?"Drag either end bar to resize (Alt free) · Arrows or Ctrl-drag to move":detectRectangle(f.points,f.normals)?"Drag any side bar to resize (Alt free) · Arrows or Ctrl-drag to move":"Drag arrows or Ctrl-drag to move · Make rectangle to drag sides"):activeProp&&!activeProp.row.locked?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag or Box select to multi-select · Click any wire to shape"}</span><span className="hintCtrl">Ctrl-drag any prop or strand to move · Drag wire dots to reshape</span></div>
+   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag a box to multi-select · Shift adds":many?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn all":f&&f.shape==="run"&&!f.plant&&!f.locked?(isIcicle(f)?"Drag either end bar to resize (Alt free) · Arrows or Ctrl-drag to move":detectRectangle(f.points,f.normals)?"Drag any side bar to resize (Alt free) · Arrows or Ctrl-drag to move":"Drag arrows or Ctrl-drag to move"):activeProp&&!activeProp.row.locked?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag or Box select to multi-select · Click any wire to shape"}</span><span className="hintCtrl">Ctrl-drag any prop or strand to move · Drag wire dots to reshape</span></div>
   </section></main></div>
  {tab==="Layout"?null:tab==="Show"?<ShowStudio lor={lor} design={design} groundAt={(x,z)=>{const hit=engine.current?.groundAt?.([x,0.2,z])||engine.current?.groundAt?.([x,-1.4,z]);return hit?hit[1]:undefined}} onImportDesign={next=>store.change(next)} confirm={o=>dlg({kind:"confirm",...o,action:()=>{close();o.action()}})} onWatch3D={()=>setTab("Layout")} onOpenMatrix={()=>setTab("Matrix")} toast={toast}/>:tab==="Matrix"?<ChannelMatrix key={store.id} design={design} issues={issues} lor={lor} change={store.change} editBox={box} editFixture={edit} addBox={()=>design.networks.length?box():net()} notify={(message,error,undoable)=>toast(message,{kind:error?"error":"success",id:"matrix-patch",action:undoable?{label:"Undo",run:()=>{store.undo();settle()}}:null})}/>:tab==="Network"?<Network design={design} issues={issues} editNet={net} editBox={box} open={openRecord} locate={d=>{begin(d,"box")}}/>:<Patch routes={routes} design={design} issues={issues} edit={edit} open={openRecord} setState={(fx,state)=>upsert("fixtures",{...fx,state})} historyAdd={historyAdd}/>}
  <input type="file" hidden ref={file} accept=".json,application/json" onChange={importFile}/>
@@ -594,13 +658,13 @@ export default function Studio(){
  {dialog?.kind==="shortcuts"&&<Shortcuts close={close}/>}
  {dialog?.kind==="account"&&<AccountDialog auth={auth} view={dialog.view} setView={v=>dlg({kind:"account",view:v})} close={close} toast={toast}/>}
  {dialog?.kind==="tools"&&<Toolbox engine={engine} dropPlant={placePlant} openLayout={()=>setTab("Layout")} initial={dialog.tab} close={close} equipment={placeEquipment} cable={k=>cableForm(defaultCable(k))} plant={k=>begin(newPlant(k),"plant")} light={([name,shape,type,count,color])=>{const v={...defaultFixture(),name,zone:"Front yard",shape,type,count,color,mount:"porch.fascia",points:[]};if(shape==="run"){close();drawStrand(name)}else begin(v,"prop")}}/>}
- {dialog?.kind==="cable"&&<CableForm initial={dialog.v} existing={dialog.existing} design={design} close={close} remove={()=>remove("cables",dialog.v)} commit={saveCable}/>}
- {dialog?.kind==="plant"&&<PlantForm initial={dialog.v} close={close} remove={()=>remove("plants",dialog.v)} commit={v=>{upsert("plants",v);close()}}/>}
+ {dialog?.kind==="cable"&&<CableForm initial={dialog.v} existing={dialog.existing} transform={dialog.transform} design={design} close={close} remove={()=>remove("cables",dialog.v)} commit={saveCable}/>}
+ {dialog?.kind==="plant"&&<PlantForm initial={dialog.v} transform={dialog.transform} close={close} remove={()=>remove("plants",dialog.v)} commit={v=>{upsert("plants",v);close()}}/>}
  {dialog?.kind==="dress"&&<DressForm initial={dialog.v} design={design} close={close} commit={v=>{const fx=mountedFixture(v,design.plants);upsert("fixtures",fx);pick(fx.id);close()}}/>}
  {dialog?.kind==="controller"&&d&&<Controller key={d.id} full {...controllerProps} close={close}/>}
- {dialog?.kind==="fixture"&&<FixtureForm initial={dialog.v} existing={dialog.existing} design={design} close={close} remove={()=>remove("fixtures",dialog.v)} commit={saveFixture}/>}
- {dialog?.kind==="network"&&<NetworkForm initial={dialog.v} existing={dialog.existing} design={design} close={close} remove={()=>remove("networks",dialog.v)} commit={v=>{upsert("networks",v);close()}}/>}
- {dialog?.kind==="device"&&<DeviceForm initial={dialog.v} existing={dialog.existing} design={design} close={close} remove={()=>remove("devices",dialog.v)} commit={v=>{upsert("devices",v);close()}}/>}
+ {dialog?.kind==="fixture"&&<FixtureForm initial={dialog.v} existing={dialog.existing} transform={dialog.transform} design={design} close={close} remove={()=>remove("fixtures",dialog.v)} commit={saveFixture}/>}
+ {dialog?.kind==="network"&&<NetworkForm initial={dialog.v} existing={dialog.existing} transform={dialog.transform} design={design} close={close} remove={()=>remove("networks",dialog.v)} commit={v=>{upsert("networks",v);close()}}/>}
+ {dialog?.kind==="device"&&<DeviceForm initial={dialog.v} existing={dialog.existing} transform={dialog.transform} design={design} close={close} remove={()=>remove("devices",dialog.v)} commit={v=>{upsert("devices",v);close()}}/>}
  {dialog?.kind==="confirm"&&<Modal title={dialog.title} close={close} className="confirm"><p>{dialog.detail}</p><footer><button data-focus onClick={close}>Cancel</button><button className="danger solid" onClick={dialog.action}><I n={dialog.icon||"trash"} size={15}/>{dialog.label||"Remove"}</button></footer></Modal>}
  {dialog?.kind==="project"&&<Modal title="Projects" close={close}>
   <div className="projectList">{store.projects().map(p=><button key={p.id} className={p.id===store.id?"current":""} onClick={()=>{store.open(p.id);close()}}><I n="folder"/><span>{p.name}</span>{p.id===store.id&&<I n="check"/>}</button>)}</div>

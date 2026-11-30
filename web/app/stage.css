@@ -120,3 +120,12 @@
 .plantCard span{font-weight:600;color:#eef0df;white-space:normal;line-height:1.15}
 .plantCard small{color:#bfccba;font-size:11px;font-variant-numeric:tabular-nums}
 @media(max-width:720px){.gardenCatalog{top:auto;bottom:8px;left:8px;width:calc(100% - 16px);max-height:58dvh;padding:10px}.plantGrid{grid-template-columns:repeat(3,minmax(0,1fr))}.plantCard span{font-size:12px}.gardenCatalog header,.gardenCatalog .kitTabs,.gardenCatalog .kitFilter{margin-bottom:6px}}
+.transformMenu{z-index:80;min-width:190px;max-width:calc(100vw - 16px);max-height:var(--radix-dropdown-menu-content-available-height);overflow:auto;padding:5px;border:1px solid var(--line-2);border-radius:12px;background:var(--ink-2);color:var(--text);box-shadow:var(--shadow)}
+.transformSection:not(:first-child){margin-top:4px;padding-top:4px;border-top:1px solid var(--line)}
+.transformMenu [role^="menuitem"]{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px 10px;border-radius:7px;outline:none;cursor:pointer;font-size:13px;font-weight:550}
+.transformMenu [role^="menuitem"] svg{color:var(--muted);flex:none}
+.transformMenu [data-highlighted]{background:var(--amber-wash);color:var(--amber)}
+.transformMenu [data-disabled]{opacity:.5;cursor:default}
+.transformMenu [data-radix-collection-item][aria-checked=true] svg{color:var(--amber)}
+.transformMark{width:16px;display:inline-flex;align-items:center}
+.transformLabel{padding:5px 10px;color:var(--muted);font-size:12px}

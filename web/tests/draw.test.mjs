@@ -1,9 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {shapePath,planeBasis,wallYaw,lightCount,along,simplify,nearestOnPath,pathLength,seriesName,describe} from "../lib/draw-tools.js";
+import {shapePath,starFromCircle,planeBasis,wallYaw,lightCount,along,simplify,nearestOnPath,pathLength,seriesName,describe} from "../lib/draw-tools.js";
 import {defaultFixture,showSchema,sample,wirePoints} from "../lib/show.js";
 const near=(a,b,eps=1e-3)=>a.every((n,i)=>Math.abs(n-b[i])<eps);
 const wall=[0,0,1],ground=[0,1,0];
+test("a circular strand becomes a five-point star in its original plane and direction",()=>{
+ const center=[2,3,-4],radius=1.7;
+ for(const normal of [wall,ground,[0,.6,.8]]){
+  const circle=shapePath("circle",center,[center[0]+radius,...center.slice(1)],normal);
+  const star=starFromCircle(circle,normal);
+  assert.equal(star.points.length,11);
+  assert.deepEqual(star.points[0],star.points.at(-1));
+  assert.ok(near(star.points[0],circle[0]));
+  assert.ok(star.normals.every(n=>near(n,normal)));
+  star.points.forEach((point,i)=>{
+   const delta=point.map((x,k)=>x-center[k]);
+   assert.ok(Math.abs(Math.hypot(...delta)-radius*(i%2?.45:1))<.001);
+   assert.ok(Math.abs(delta.reduce((s,x,k)=>s+x*normal[k],0))<.001);
+  });
+  assert.equal(starFromCircle(circle.slice(0,-1),normal),null);
+  assert.equal(starFromCircle(star.points,normal),null);
+ }
+});
 test("shapes drawn on a wall stay on the wall and close where they should",()=>{
  const a=[1,2,3],b=[3,3.5,3];
  const rect=shapePath("rect",a,b,wall);assert.equal(rect.length,5);assert.deepEqual(rect[0],rect[4]);assert.ok(rect.every(p=>p[2]===3));
