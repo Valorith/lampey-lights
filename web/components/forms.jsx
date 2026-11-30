@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {beamDefaults} from "../lib/stage";
-import {detectRectangle} from "../lib/strand-rect.js";
+import {fixtureRectangle} from "../lib/strand-rect.js";
 import {fmMessage,minFm,maxFm} from "../lib/fm-sign.js";
 import {I} from "./ui-kit";
 import {fixtures,shapes,hardware,protocols,mounts,mountNames,palette,effects,isPixel,isSerial,wirePoints} from "../lib/show";
@@ -10,6 +10,22 @@ export function Modal({title,close,children,className}){
  return <dialog ref={ref} className={className} aria-label={title} onCancel={e=>{e.preventDefault();close()}} onClick={e=>{if(e.target===ref.current)close()}}><section className="modal"><header><h2>{title}</h2><button type="button" className="tool" aria-label="Close dialog" onClick={close}><I n="x"/></button></header>{children}</section></dialog>
 }
 export function Field({label,children,wide}){return <label className={wide?"field wide":"field"}><span>{label}</span>{children}</label>}
+const sideNames=["Top","Right","Bottom","Left"];
+const previewEdges=["M36 28H204","M204 28V112","M204 112H36","M36 112V28"];
+export function RectangleSideForm({commit,close}){
+ const [side,setSide]=useState(null);
+ return <Modal title="Remove a side" close={close}><form onSubmit={e=>{e.preventDefault();if(side!==null)commit(side)}}>
+  <div className="sidePicker" role="radiogroup" aria-label="Side to remove">
+   <svg viewBox="0 0 240 140" aria-hidden="true">{previewEdges.map((d,i)=><g key={d} onClick={()=>setSide(i)}>
+    <path d={d} className={i===side?"removedEdge":"strandEdge"}/><path d={d} className="edgeTarget"/>
+   </g>)}</svg>
+   {sideNames.map((name,i)=><label className={"sideChoice side"+name} key={name}>
+    <input type="radio" name="rectangle-side" checked={side===i} onChange={()=>setSide(i)}/>{name}
+   </label>)}
+  </div>
+  <footer><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={side===null}>Remove side</button></footer>
+ </form></Modal>
+}
 export function FmSignForm({frequency,commit,close}){
  const [value,setValue]=useState(frequency?.toFixed(1)??"");
  const mhz=Number(value);
@@ -44,7 +60,7 @@ export function FixtureForm({initial,design,commit,close,remove,existing,transfo
    f.points=placement==="keep"&&initial.shape!=="run"?wirePoints(initial):[];
    f.mount="";
   }
-  if(f.fmFrequency&&!detectRectangle(f.points,f.normals))delete f.fmFrequency;
+  if(f.fmFrequency&&!fixtureRectangle(f))delete f.fmFrequency;
   commit(f,placement==="pick"?pickMode:null)}
  return <Modal title={geometry?"Shape & placement":existing?"Edit fixture":"Add lights"} close={close}><form onSubmit={submit}><div className="fields">
  {details&&<>{field("Fixture name","name",null,{input:{required:true}})}{field("Area","zone",null,{input:{required:true,list:"zoneList"}})}

@@ -4,7 +4,7 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import {useProjects} from "../hooks/use-projects";
 import {id,sample,showSchema,defaultNet,defaultDevice,defaultFixture,fixtures,hardware,feet} from "../lib/show";
 import {review,patchText} from "../lib/patch";
-import {Modal,Field,FixtureForm,FmSignForm,NetworkForm,DeviceForm} from "./forms";
+import {Modal,Field,FixtureForm,FmSignForm,RectangleSideForm,NetworkForm,DeviceForm} from "./forms";
 import {Toolbox,PlantForm,DressForm,CableForm} from "./toolbox";
 import {editRoutePoint} from "../lib/route-edit.js";
 import {sceneProp,updateProp} from "../lib/prop-transform";
@@ -25,7 +25,7 @@ import {CommandPalette,Shortcuts} from "./command-palette";
 import {DrawBar,PropBar,strandPresets,presetSpacing,toolKeys} from "./draw-bar";
 import {drawTools,toolDefaults,lightCount,seriesName,wallYaw,starFromCircle} from "../lib/draw-tools";
 import {applyRows,copyRows,findRow,pasteRows,removeRows,selectionCentre,setIcicleDrop,transformRows,translateRow} from "../lib/selection.js";
-import {convertToRectangle,detectRectangle,nearestWindowMount} from "../lib/strand-rect.js";
+import {convertToRectangle,fixtureRectangle,nearestWindowMount,rectangleSideOrder,removeRectangleSide} from "../lib/strand-rect.js";
 import {fmMessage} from "../lib/fm-sign.js";
 import {isIcicle,toIcicle,icicleDrops,defaultDrop} from "../lib/icicle.js";
 import {agentTools} from "../lib/agent-tools.js";
@@ -165,7 +165,7 @@ export default function Studio(){
   if(!fx||fx.locked)return;
   const rect=convertToRectangle(fx.points,fx.normals,fx.normal);
   if(!rect)return;
-  const next=upsert("fixtures",{...fx,points:rect.points,normals:rect.normals,mount:""});
+  const next=upsert("fixtures",{...fx,openPath:undefined,points:rect.points,normals:rect.normals,mount:""});
   toast("Converted to rectangle · drag any side to adjust",{kind:"success",id:"rect",action:{label:"Undo",run:()=>{store.undo();settle()}}});
   offerMerge(next,fx.id);
  }
@@ -199,7 +199,7 @@ export default function Studio(){
  }
  function fitToWindow(fx,win){
   if(!fx||!win||fx.locked)return;
-  const next=upsert("fixtures",{...fx,points:win.points,normals:win.normals,mount:win.id});
+  const next=upsert("fixtures",{...fx,openPath:undefined,points:win.points,normals:win.normals,mount:win.id});
   toast("Fitted to "+win.name,{kind:"success",id:"fit-win",action:{label:"Undo",run:()=>{store.undo();settle()}}});
   offerMerge(next,fx.id);
  }
@@ -575,7 +575,7 @@ export default function Studio(){
      const splitMatch=/^(.+?)\s*·\s*S\d+$/.exec(f.name);
      const siblings=splitMatch?design.fixtures.filter(x=>x.visible&&x.points.length&&x.name.startsWith(splitMatch[1]+" · S")):[];
      const strand=f.shape==="run"&&!f.plant;
-     const isRect=strand&&!!detectRectangle(f.points,f.normals);
+     const isRect=strand&&fixtureRectangle(f);
      const star=strand&&!isIcicle(f)?starFromCircle(f.points,f.normals?.find(Boolean)||f.normal):null;
      const nearWin=strand&&f.points.length>=2&&!f.mount&&!isIcicle(f)?nearestWindowMount(f.points):null;
      const merged=visualGroupMembers(design,f);
@@ -597,6 +597,7 @@ export default function Studio(){
         :<TransformAction icon="icicles" onSelect={()=>makeIcicle(f)}>Icicles</TransformAction>}
        {!isRect&&f.points.length>=2&&<TransformAction icon="rect" onSelect={()=>convertStrand(f.id,"rectangle")}>Rectangle</TransformAction>}
        {!f.points.length&&<TransformAction icon="rect" onSelect={()=>{begin({...f,icicle:undefined},"draw");chooseTool("rect")}}>Draw rectangle</TransformAction>}
+       {isRect&&!isIcicle(f)&&<TransformAction icon="path" onSelect={()=>dlg({kind:"openRectangle",id:f.id,corners:JSON.stringify(f.points),order:rectangleSideOrder(isRect,engine.current?.projectCorners(f))})}>Remove a side…</TransformAction>}
        {isRect&&!isIcicle(f)&&<TransformAction icon="line" onSelect={()=>upsert("fixtures",{...f,mount:"",points:f.points.slice(0,2),normals:f.normals?.slice(0,2)})}>Straight strand</TransformAction>}
        {nearWin&&<TransformAction icon="magnet" onSelect={()=>fitToWindow(f,nearWin)}>Fit to {nearWin.name}</TransformAction>}
       </TransformSection>}
@@ -655,7 +656,7 @@ export default function Studio(){
      <button data-tip="Esc" onClick={reset}>{mode==="edit"?"Done":"Cancel"}</button>
     </>}</div>}
    </div>
-   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag a box to multi-select · Shift adds":many?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn all":f&&f.shape==="run"&&!f.plant&&!f.locked?(isIcicle(f)?"Drag either end bar to resize (Alt free) · Arrows or Ctrl-drag to move":detectRectangle(f.points,f.normals)?"Drag any side bar to resize (Alt free) · Arrows or Ctrl-drag to move":"Drag arrows or Ctrl-drag to move"):activeProp&&!activeProp.row.locked?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag or Box select to multi-select · Click any wire to shape"}</span><span className="hintCtrl">Ctrl-drag any prop or strand to move · Drag wire dots to reshape</span></div>
+   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag a box to multi-select · Shift adds":many?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn all":f&&f.shape==="run"&&!f.plant&&!f.locked?(isIcicle(f)?"Drag either end bar to resize (Alt free) · Arrows or Ctrl-drag to move":fixtureRectangle(f)?"Drag any side bar to resize (Alt free) · Arrows or Ctrl-drag to move":"Drag arrows or Ctrl-drag to move"):activeProp&&!activeProp.row.locked?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag or Box select to multi-select · Click any wire to shape"}</span><span className="hintCtrl">Ctrl-drag any prop or strand to move · Drag wire dots to reshape</span></div>
   </section></main></div>
  {tab==="Layout"?null:tab==="Show"?<ShowStudio lor={lor} design={design} groundAt={(x,z)=>{const hit=engine.current?.groundAt?.([x,0.2,z])||engine.current?.groundAt?.([x,-1.4,z]);return hit?hit[1]:undefined}} onImportDesign={next=>store.change(next)} confirm={o=>dlg({kind:"confirm",...o,action:()=>{close();o.action()}})} onWatch3D={()=>setTab("Layout")} onOpenMatrix={()=>setTab("Matrix")} toast={toast}/>:tab==="Matrix"?<ChannelMatrix key={store.id} design={design} issues={issues} lor={lor} change={store.change} editBox={box} editFixture={edit} addBox={()=>design.networks.length?box():net()} notify={(message,error,undoable)=>toast(message,{kind:error?"error":"success",id:"matrix-patch",action:undoable?{label:"Undo",run:()=>{store.undo();settle()}}:null})}/>:tab==="Network"?<Network design={design} issues={issues} editNet={net} editBox={box} open={openRecord} locate={d=>{begin(d,"box")}}/>:<Patch routes={routes} design={design} issues={issues} edit={edit} open={openRecord} setState={(fx,state)=>upsert("fixtures",{...fx,state})} historyAdd={historyAdd}/>}
  <input type="file" hidden ref={file} accept=".json,application/json" onChange={importFile}/>
@@ -667,8 +668,15 @@ export default function Studio(){
  {dialog?.kind==="plant"&&<PlantForm initial={dialog.v} transform={dialog.transform} close={close} remove={()=>remove("plants",dialog.v)} commit={v=>{upsert("plants",v);close()}}/>}
  {dialog?.kind==="dress"&&<DressForm initial={dialog.v} design={design} close={close} commit={v=>{const fx=mountedFixture(v,design.plants);upsert("fixtures",fx);pick(fx.id);close()}}/>}
  {dialog?.kind==="controller"&&d&&<Controller key={d.id} full {...controllerProps} close={close}/>}
+ {dialog?.kind==="openRectangle"&&f?.id===dialog.id&&<RectangleSideForm close={close} commit={position=>{
+  if(canEdit&&dialog.corners===JSON.stringify(f.points)){
+   const opened=removeRectangleSide(f,dialog.order[position]);
+   if(opened)upsert("fixtures",opened);
+  }else toast("The rectangle changed. Select its side again.");
+  close();
+ }}/>}
  {dialog?.kind==="fmSign"&&f&&f.id===dialog.id&&<FmSignForm frequency={f.fmFrequency} close={close} commit={frequency=>{
-  if(canEdit&&!f.locked&&detectRectangle(f.points,f.normals))upsert("fixtures",{...f,fmFrequency:frequency});
+  if(canEdit&&!f.locked&&fixtureRectangle(f))upsert("fixtures",{...f,fmFrequency:frequency});
   close();
  }}/>}
  {dialog?.kind==="fixture"&&<FixtureForm initial={dialog.v} existing={dialog.existing} transform={dialog.transform} design={design} close={close} remove={()=>remove("fixtures",dialog.v)} commit={saveFixture}/>}

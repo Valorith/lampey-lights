@@ -1,4 +1,5 @@
 import {guideNormal,windowFrames,windowOutlines} from "./window-mounts.js";
+import {planeBasis} from "./draw-tools.js";
 
 const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
 const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
@@ -50,6 +51,44 @@ export function detectRectangle(points,normals){
  const horiz=sides.find(s=>!s.vertical), vert=sides.find(s=>s.vertical);
  const width=vert?vert.length:l0, height=horiz?horiz.length:l1;
  return {corners:c,closed,normal:n,center,width,height,sides};
+}
+
+export function fixtureRectangle(f,points=f.points){
+ // Older projects also represent complete rectangles with four distinct corners.
+ if(f.openPath&&points.length===4)return null;
+ return detectRectangle(points,f.normals);
+}
+
+export function removeRectangleSide(f,side){
+ if(f.locked||f.shape!=="run"||f.plant||f.icicle||f.fmFrequency||!Number.isInteger(side)||side<0||side>3)return null;
+ const rect=fixtureRectangle(f);
+ if(!rect)return null;
+ const order=rect.corners.map((_,i)=>(side+1+i)%4);
+ return {...f,openPath:true,mount:"",points:order.map(i=>rect.corners[i]),normals:f.normals&&order.map(i=>f.normals[i]??null)};
+}
+
+// Map top, right, bottom and left in the current view to the stored edge indices.
+export function rectangleSideOrder(rect,screenCorners){
+ function axes(corners){
+  const mids=corners.map((p,i)=>p.map((v,k)=>(v+corners[(i+1)%4][k])/2));
+  return mids.map((p,i)=>{
+   const dx=p[0]-mids[(i+2)%4][0],dy=p[1]-mids[(i+2)%4][1],length=Math.hypot(dx,dy);
+   return [dx/length,dy/length];
+  });
+ }
+ let dirs=screenCorners&&axes(screenCorners);
+ if(!dirs||!(Math.abs(dirs[0][0]*dirs[1][1]-dirs[0][1]*dirs[1][0])>.1)){
+  // An edge-on view has no readable face. Use the mounting plane face-on.
+  const {u,v}=planeBasis(rect.normal);
+  dirs=axes(rect.corners.map(p=>[dot(p,u),-dot(p,v)]));
+ }
+ let best,score=-Infinity;
+ for(const top of [0,1,2,3])for(const step of [1,-1]){
+  const order=[0,1,2,3].map(i=>(top+4+i*step)%4);
+  const alignment=-dirs[top][1]+dirs[order[1]][0];
+  if(alignment>score){score=alignment;best=order}
+ }
+ return best;
 }
 
 // Slide one side of a detected rectangle along its outward axis, with optional snapping to parallel edges.

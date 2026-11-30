@@ -1,4 +1,4 @@
-import {detectRectangle} from "./strand-rect.js";
+import {fixtureRectangle} from "./strand-rect.js";
 import {planeBasis} from "./draw-tools.js";
 
 export const minFm=87.5,maxFm=108;
@@ -18,7 +18,7 @@ const norm=v=>v.map(x=>x/Math.hypot(...v));
 
 export function fmSignLayout(f){
  if(!Number.isFinite(f.fmFrequency)||f.shape!=="run")return null;
- const rect=detectRectangle(f.points,f.normals);
+ const rect=fixtureRectangle(f);
  if(!rect)return null;
  const {center,corners}=rect;
  // For old rectangles without mounting normals, face the street (or upward on the ground).

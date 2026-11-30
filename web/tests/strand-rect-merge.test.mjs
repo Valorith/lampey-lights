@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {defaultFixture,sample,showSchema} from "../lib/show.js";
 import {windowFrames,windowOutlines} from "../lib/window-mounts.js";
-import {collectSnapEdges,convertToRectangle,detectRectangle,nearestWindowMount,resizeRectangleSide} from "../lib/strand-rect.js";
+import {collectSnapEdges,convertToRectangle,detectRectangle,fixtureRectangle,nearestWindowMount,rectangleSideOrder,removeRectangleSide,resizeRectangleSide} from "../lib/strand-rect.js";
 import {findOverlappingFixture,mergeFixturesVisually,syncVisualGroupGeometry,unmergeFixturesVisually,visualGroupMembers} from "../lib/visual-merge.js";
 import {applyRows,copyRows,pasteRows,translateRow} from "../lib/selection.js";
 
@@ -27,6 +27,41 @@ test("detectRectangle and resizeRectangleSide support 4-side dragging with magne
 
  // Rejects open 2-point lines.
  assert.equal(detectRectangle([[0,1,2],[2,1,2]]),null);
+});
+
+test("removing any rectangle side preserves the three other edges, their normals and the patched fixture",()=>{
+ const design=showSchema.parse(sample());
+ const corners=[[0,1,2],[0,3,2],[4,3,2],[4,1,2]];
+ const normals=[[0,0,1],null,[0,.1,.99],[.1,0,.99]];
+ for(const closed of [true,false]){
+  const f={...design.fixtures[0],shape:"run",points:closed?[...corners,corners[0]]:corners,normals:closed?[...normals,normals[0]]:normals,locked:false};
+  for(let side=0;side<4;side++){
+   const indices=[1,2,3,4].map(k=>(side+k)%4);
+   const opened=removeRectangleSide(f,side);
+   assert.deepEqual(opened,{...f,points:indices.map(i=>corners[i]),normals:indices.map(i=>normals[i]),mount:"",openPath:true});
+   const saved=showSchema.parse({...design,fixtures:[opened]}).fixtures[0];
+   assert.deepEqual(saved.points,opened.points);
+   assert.equal(fixtureRectangle(saved),null);
+   assert.equal(removeRectangleSide(saved,side),null);
+   assert.ok(fixtureRectangle({...saved,...convertToRectangle(saved.points,saved.normals)}));
+   assert.ok(fixtureRectangle(f));
+  }
+  for(const invalid of [-1,4,1.5,null])assert.equal(removeRectangleSide(f,invalid),null);
+  assert.equal(removeRectangleSide({...f,locked:true},0),null);
+ }
+});
+
+test("side names follow the current view for either winding, any starting corner and an edge-on camera",()=>{
+ const corners=[[0,1,2],[0,3,2],[4,3,2],[4,1,2]];
+ for(const winding of [corners,[...corners].reverse()])for(let start=0;start<4;start++){
+  const points=[...winding.slice(start),...winding.slice(0,start)];
+  const rect=detectRectangle(points,[[0,0,1]]);
+  const edges=projection=>rectangleSideOrder(rect,projection).map(i=>rect.sides[i].mid);
+  const front=[[2,3,2],[4,2,2],[2,1,2],[0,2,2]];
+  assert.deepEqual(edges(points.map(([x,y])=>[x,-y])),front);
+  assert.deepEqual(edges(points.map(([x,y])=>[-x,-y])),[front[0],front[3],front[2],front[1]]);
+  assert.deepEqual(edges(points.map(([x])=>[x,0])),front);
+ }
 });
 
 test("convertToRectangle squares rough multi-point strands and clears recessed depth",()=>{

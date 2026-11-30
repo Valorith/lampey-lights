@@ -18,7 +18,7 @@ import {LIGHT_LAYER} from "./flood-projector.js";
 import {plantMesh} from "./plant-mesh.js";
 import {routeLength,beamDirection,floodScale,lampOrigin,cablePoints,routedPoints,connected,measuredLength,cableGroup,endpoints} from "../lib/stage";
 import {shapePath,measure,along,nearestOnPath,simplify,describe,lightCount,wallYaw,dragTools,toolDefaults} from "../lib/draw-tools.js";
-import {detectRectangle,resizeRectangleSide,collectSnapEdges} from "../lib/strand-rect.js";
+import {fixtureRectangle,resizeRectangleSide,collectSnapEdges} from "../lib/strand-rect.js";
 import {isIcicle,icicleBulbs,icicleEnds} from "../lib/icicle.js";
 
 const vec=p=>new T.Vector3(...p);
@@ -708,7 +708,7 @@ export function createScene(host,events){
   if(!f||f.shape!=="run"||f.plant||f.locked||!f.visible)return null;
   const visible=f.points.map(p=>mountPoint(f,p));
   if(isIcicle(f))return (rect=>rect?{f,rect}:null)(icicleEnds(f,visible));
-  const rect=detectRectangle(visible,f.normals);
+  const rect=fixtureRectangle(f,visible);
   return rect?{f,rect}:null;
  }
  function sideAt(e){
@@ -1131,7 +1131,7 @@ export function createScene(host,events){
  // Where the pointer rests on the property, for pasting at the cursor.
  function pointerPoint(opts){if(!lastMove||!model||state.mode!=="select")return null;const hit=resolveHit(lastMove,opts);return hit.point?{point:hit.point,normal:hit.normal}:null}
  function camAxes(){const right=new T.Vector3().setFromMatrixColumn(cam.matrixWorld,0).setY(0).normalize(),forward=new T.Vector3().setFromMatrixColumn(cam.matrixWorld,2).negate().setY(0).normalize();return {right:right.toArray(),forward:forward.toArray()}}
- return {invalidate,previewPlant,clearPlantPreview,lawnAt,pointerPoint,camAxes,groundAt,nudgeWaypoint,removeSelectedWaypoint,selectedWaypoint:()=>resolvedSelectedPoint()?selectedPoint:null,clearWaypoint:()=>setSelectedPoint(null),update(s){if(state.mode==="plant"&&s.mode!=="plant")clearPlantPreview();const design=routes.placeBodies(s.design),refresh=design!==state.design||s.night!==state.night;const preview=s.draft!==state.draft||refresh;
+ return {projectCorners:f=>f.points.slice(0,4).map(p=>{const {x,y}=screen(vec(mountPoint(f,p)));return [x,y]}),invalidate,previewPlant,clearPlantPreview,lawnAt,pointerPoint,camAxes,groundAt,nudgeWaypoint,removeSelectedWaypoint,selectedWaypoint:()=>resolvedSelectedPoint()?selectedPoint:null,clearWaypoint:()=>setSelectedPoint(null),update(s){if(state.mode==="plant"&&s.mode!=="plant")clearPlantPreview();const design=routes.placeBodies(s.design),refresh=design!==state.design||s.night!==state.night;const preview=s.draft!==state.draft||refresh;
   // A new tool starts clean; while a drag tool is active the right button orbits instead of panning.
   if(s.mode!==state.mode||s.tool!==state.tool||s.active!==state.active){cancel();endLine();endMarquee();if(sideDrag)endSide(false);setSelectedPoint(null);hoverHandle=null;hoverSlide=null;hoverSide=null;surface.style.cursor="";anchor=null;stroke=null;dragDraw=null;shapePreview=null;cablePreview=null;feature=null;controls.enabled=true;controls.mouseButtons.RIGHT=s.mode==="draw"&&dragTools.includes(s.tool)?T.MOUSE.ROTATE:T.MOUSE.PAN}
   if(s.sel!==state.sel){hoverHandle=null;hoverSlide=null;hoverSide=null;if(!lineDrag&&!sideDrag)surface.style.cursor="";if(selectedPoint&&selectedPoint.id!==s.sel)setSelectedPoint(null)}

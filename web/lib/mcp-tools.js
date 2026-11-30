@@ -107,7 +107,7 @@ export const mcpTools=[
     const locked=editable(hit);if(locked)return {error:locked};
     const plain={...f};delete plain.icicle;delete plain.fmFrequency;let row;
     if(to==="strand")row=plain;
-    else if(to==="rectangle"){const r=convertToRectangle(f.points,f.normals,f.normal);if(!r)return {error:"Could not square that strand"};row={...plain,points:r.points,normals:r.normals,mount:""}}
+    else if(to==="rectangle"){const r=convertToRectangle(f.points,f.normals,f.normal);if(!r)return {error:"Could not square that strand"};row={...plain,openPath:undefined,points:r.points,normals:r.normals,mount:""}}
     else{
      const drop={6:icicleDrops[0],12:icicleDrops[1],18:icicleDrops[2]}[dropInches];
      const flat=isIcicle(f)?{points:f.points,normals:f.normals}:toIcicle(f.points,f.normals);
