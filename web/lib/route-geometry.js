@@ -88,11 +88,12 @@ export function createRouteGeometry(fitted) {
   const cache = cordFits.get(posed);
   if (cache.has(c)) return cache.get(c);
   const raw = cablePoints(c, posed);
-  let targetNormal = null;
+  let targetNormal = null,groundFeed=false;
   for (const [key,index] of [[c.from,0],[c.to,raw.length-1]]) {
    if (!key?.startsWith("f/") || !raw.length) continue;
    const f = posed.fixtures.find(f => "f/"+f.id === key);
    if (!f?.points.length) continue;
+   groundFeed=!!f.plant||f.shape==="tree"||f.shape==="bushNet";
    const path = fixture(f);
    if (!path.obstructed && path.length) {
     raw[index] = path[0];
@@ -100,7 +101,7 @@ export function createRouteGeometry(fitted) {
    }
   }
   const guides = guidesFor(posed,c);
-  const key = JSON.stringify([raw,targetNormal,c.attachment,c.style,c.sag,c.width,c.normals,!!c.inferred,guides]);
+  const key = JSON.stringify([raw,targetNormal,groundFeed,c.attachment,c.style,c.sag,c.width,c.normals,!!c.inferred,guides]);
   const previous = recentCords.get(c.id);
   if (previous?.key === key) {
    cache.set(c,previous.path);
@@ -110,7 +111,7 @@ export function createRouteGeometry(fitted) {
   if (!fitted || c.attachment === "free") {
    path = routedPoints(raw,c.style,c.sag);
   } else {
-   const fittedPath = fitCord(fitted,raw,c,targetNormal,guides);
+   const fittedPath = fitCord(fitted,raw,c,targetNormal,guides,groundFeed);
    path = fittedPath.obstructed ? fittedPath : styleWire(c,fittedPath);
    if (c.inferred) path.waypoints = fittedPath.waypoints || raw;
   }

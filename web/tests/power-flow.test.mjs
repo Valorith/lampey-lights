@@ -46,6 +46,32 @@ test("reversed, crossing, distant and briefly adjacent runs keep their own cable
  for(const points of others)assert.equal(bundlePowerRuns([trunk,{id:"other",points}]).size,0);
 });
 
+test("offset porch leads stay on one trunk through both bends and split once at the window",()=>{
+ const trunk={id:"trunk",points:[[0,0,0],[3,0,0],[3,0,2],[3,2,2],[5,2,2]]};
+ const branch={id:"branch",points:[[0,0,.07],[3.22,0,.07],[3.22,0,2.08],[3.05,2.06,2.06],[4,2.06,2.06],[4,3,2.06]]};
+ const pieces=bundlePowerRuns([trunk,branch]).get("branch");
+ assert.equal(pieces.length,2,"only the socket and window branches should be drawn");
+ assert.ok(pieces[0].points.every(p=>Math.hypot(...p)<.15));
+ assert.deepEqual(pieces[1].points.at(-1),branch.points.at(-1));
+ assert.ok(pieces[1].points[0][0]>3.8);
+});
+
+test("a lead that leaves the common corridor and rejoins keeps its excursion",()=>{
+ const trunk={id:"trunk",points:[[0,0,0],[6,0,0]]};
+ const branch={id:"branch",points:[[0,.05,0],[2,.05,0],[2,.65,0],[4,.65,0],[4,.05,0],[6,.05,0]]};
+ const pieces=bundlePowerRuns([trunk,branch]).get("branch");
+ assert.ok(pieces.some(s=>s.points.some(p=>p[1]===.65)));
+});
+
+test("a rising branch exits at the roof junction without dipping back across the trunk",()=>{
+ const trunk={id:"eave",points:[[0,-2,0],[0,0,0],[3,0,0]]};
+ const lead={id:"dormer",points:[[0,-2,.03],[0,0,.03],[.6,0,.03],[.63,-.04,.13],[.64,.04,.14],[.65,2,.14]]};
+ const branch=bundlePowerRuns([trunk,lead]).get(lead.id).at(-1).points;
+ assert.ok(branch[0][0]>.3&&branch[0][0]<.9);
+ assert.ok(branch.slice(1).every(p=>p[1]>=branch[0][1]));
+ assert.deepEqual(branch.at(-1),lead.points.at(-1));
+});
+
 test("occluded sections interrupt the drawing and preserve pulse phase through bends",()=>{
  const points=[[0,0,0],[0,2,0],[0,2,0],[3,2,0]];
  const {length,spans}=visibleFlowSpans(points,([x,y])=>x>.5&&x<1.5?null:{x,y});

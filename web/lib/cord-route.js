@@ -41,12 +41,30 @@ function fitSpans(surface,waypoints,options){
 }
 // Stored routes always use their own waypoints. Estimated controller leads may
 // try an approach from the yard when a direct path meets the porch or roof.
-export function fitCord(surface,raw,c,targetNormal,guides=[]){
+export function fitCord(surface,raw,c,targetNormal,guides=[],groundFeed=false){
  const options={radius:c.width/2,normals:c.normals};
  const original=fitSpans(surface,raw,options);
  if(!c.inferred||raw.length<2)return original;
- const a=raw[0],b=raw.at(-1),out=targetNormal||surface.support(b)||[0,0,1],n=new Vector3(...out);n.y=0;
+ const a=raw[0],b=raw.at(-1),support=targetNormal||surface.support(b);
  const target=new Vector3(...b),chord=target.distanceTo(new Vector3(...a));
+ // A floating imported endpoint has no known mounting surface. Use a clear
+ // span to it instead of inventing a post and routing down and back up it.
+ // Planted lights have a base, so bring their feed across the terrain.
+ if(!support||(groundFeed&&!surface.nearest(target,.18))){
+  if(!groundFeed&&surface.clearCableSpan(a,b,options.radius+.003)){
+   const waypoints=[a,b],path=fitSpans(surface,waypoints,options);
+   if(path.length>=2&&!path.obstructed){path.waypoints=waypoints;return path}
+  }
+  const ground=surface.cast(target,new Vector3(0,-1,0),Math.max(1,chord+1));
+  if(ground?.normal.y>.7&&target.y-ground.point.y>.4){
+   const foot=ground.point.clone().addScaledVector(ground.normal,options.radius+.012).toArray();
+   const waypoints=[a,foot,b],path=fitSpans(surface,waypoints,options);
+   if(path.length>=2&&!path.obstructed&&routeLength(path)<=Math.max(routeLength(original)*1.15,chord*1.55)){
+    path.waypoints=waypoints;return path;
+   }
+  }
+ }
+ const n=new Vector3(...(support||[0,0,1]));n.y=0;
  let best=original,bestLength=original.obstructed?Infinity:routeLength(original);
  function consider(candidate,limit=bestLength){
   if(routeLength(candidate)>=limit)return null;

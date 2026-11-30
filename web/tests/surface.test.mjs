@@ -184,6 +184,21 @@ test("shortcuts respect cable thickness and keep explicitly retraced bends",()=>
  assert.deepEqual(path,points);
 });
 
+test("an estimated freestanding lead crosses the lawn to the foot of its light and rises once",()=>{
+ const surface=propertySurface([block([12,.1,12],[0,-.05,0])]);
+ const raw=[[0,.35,1],[-3,.35,1],[-3,.35,1.4],[-3,3,1.4]];
+ const floating=fitCord(surface,raw,{width:.04,inferred:true});
+ assert.deepEqual(floating.waypoints,[raw[0],raw.at(-1)]);
+ const estimated=fitCord(surface,raw,{width:.04,inferred:true},null,[],true);
+ assert.ok(!estimated.obstructed);
+ assert.equal(estimated.waypoints.length,3);
+ const foot=estimated.waypoints[1];
+ assert.deepEqual([foot[0],foot[2]],[-3,1.4]);
+ assert.ok(foot[1]>.02&&foot[1]<.06);
+ const traced=fitCord(surface,raw,{width:.04});
+ for(const bend of raw)assert.ok(traced.some(p=>v(p).distanceTo(v(bend))<.001));
+});
+
 test("a controller routes companion windows along a reversed trace and keeps its lower leads by the porch",()=>{
  const design=sample(),box={...design.devices[0],model:"ac16",point:[-3.74,-.49,1.80],normal:[0,0,1]};
  design.devices=[box];
