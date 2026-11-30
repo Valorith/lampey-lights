@@ -164,3 +164,8 @@
 .sideChoice input{accent-color:var(--amber);margin:0}
 .sideChoice:has(:checked){background:var(--amber-wash);color:var(--amber)}
 .sideTop{grid-area:1/2;justify-self:center}.sideRight{grid-area:2/3}.sideBottom{grid-area:3/2;justify-self:center}.sideLeft{grid-area:2/1}
+
+.powerFlow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.powerFlow path{animation:powerCurrent linear infinite}
+@keyframes powerCurrent{from{stroke-dashoffset:var(--flow-start)}to{stroke-dashoffset:var(--flow-end)}}
+@media(prefers-reduced-motion:reduce){.powerFlow path{animation:none;display:none}}

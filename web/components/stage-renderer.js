@@ -3,7 +3,8 @@ import {bushPlant,canopyEnvelope} from "../lib/bush-net.js";
 import {plantMesh} from "./plant-mesh.js";
 import {cabinetGeometry} from "./controller-mesh.js";
 import {cabinets} from "../lib/controller-layout.js";
-import {connected,controllerCords,sceneCables,deviceBasis,wallMount,cableGroup} from "../lib/stage.js";
+import {powerDirection} from "../lib/power-flow.js";
+import {connected,sceneCables,deviceBasis,wallMount,cableGroup,cableVisible} from "../lib/stage.js";
 import * as T from "three";
 import {beamDefaults,beamDirection,floodScale,lampOrigin,cablePoints,routedPoints} from "../lib/stage.js";
 import {floodProjector,LIGHT_LAYER} from "./flood-projector.js";
@@ -140,6 +141,10 @@ function cableObject(c,design,pathFor){
  // Sample each span independently so even a short, sharp elbow stays at its control point.
  const group=new T.Group();group.userData.entity=c.id;
  group.add(cableTube(points,c.width/2,c.color));
+ const direction=powerDirection(c,design);
+ if(direction&&!raw.obstructed){
+  group.userData.flow={points:direction<0?[...raw].reverse():raw,width:c.width,color:c.color};
+ }
  if(raw.obstructed&&raw.blockedSegments?.length){
   for(const span of raw.blockedSegments){
    const m=cableTube(span.map(vector),Math.max(c.width*.68,.026),"#ff5a67");
@@ -156,7 +161,7 @@ export function stageRenderer(scene,pathFor){
  const projector=floodProjector();
  const plantObjects=new Map();
  const cabinetCache=new Map(),cabinetMaterial=new T.MeshStandardMaterial({vertexColors:true,roughness:.75});
- let visibilityKey=null,visibilitySel=null,visibilityWiring=null,visibilityFilter=null,visibilityMode=null,pulseKey=null,selected=null,paths=[],pulseCount=0;
+ let visibilityKey=null,visibilitySel=null,visibilityWiring=null,visibilityFilter=null,visibilityMode=null,flowPaths=[];
  function setPreviewCable(id,raw,color,width=.04){
   disposeGroup(previewWire);
   const prevId=previewId;previewId=id||null;
@@ -177,23 +182,6 @@ export function stageRenderer(scene,pathFor){
  function clearPreviewCable(){
   if(!previewWire.children.length&&!previewId)return;
   disposeGroup(previewWire);previewId=null;visibilityKey=null;
- }
- const pulseGeo=new T.BufferGeometry(),pulseMat=new T.PointsMaterial({color:"#fff1ac",size:.095,sizeAttenuation:true,transparent:true,opacity:.94,depthWrite:false});
- const pulseMesh=new T.Points(pulseGeo,pulseMat);pulseMesh.frustumCulled=false;scene.add(pulseMesh);
- function energy(state,time){
-  if(pulseKey!==state.design||selected!==state.sel){pulseKey=state.design;selected=state.sel;
-   paths=(state.design&&selected?controllerCords(state.design,selected,pathFor):[]).filter(r=>r.active&&r.points.length>=2&&!r.points.obstructed).map(({points})=>{
-    const vertices=points.map(vector),distance=[0];for(let i=1;i<vertices.length;i++)distance.push(distance[i-1]+vertices[i].distanceTo(vertices[i-1]));
-    const length=distance.at(-1);return {vertices,distance,length,count:Math.min(18,Math.max(1,Math.ceil(length/2.8)))}
-   }).filter(p=>p.length>.001);
-   pulseCount=paths.reduce((s,p)=>s+p.count,0);pulseGeo.dispose();pulseGeo.setAttribute("position",new T.BufferAttribute(new Float32Array(pulseCount*3),3))
-  }
-  const attr=pulseGeo.attributes.position;if(!attr)return;
-  let idx=0;for(const p of paths){for(let i=0;i<p.count;i++){
-   const t=(time*1.35+p.length*i/p.count)%p.length;let lo=0,hi=p.distance.length-1;
-   while(hi-lo>1){const mid=(lo+hi)>>1;if(p.distance[mid]<=t)lo=mid;else hi=mid}
-   const pos=p.vertices[lo].clone().lerp(p.vertices[hi],(t-p.distance[lo])/(p.distance[hi]-p.distance[lo]||1));attr.setXYZ(idx++,pos.x,pos.y,pos.z)
-  }}if(idx)attr.needsUpdate=true;pulseMesh.visible=!!idx
  }
  function sync(design,targets,fallback){
   if(design===lastDesign&&targets.length===lastModel)return;lastDesign=design;lastModel=targets.length;
@@ -226,7 +214,7 @@ export function stageRenderer(scene,pathFor){
    emitters.push({f,mat,lens,light})
   }cached=retained;projector.sync(lit);
   for(const d of design.devices)if(d.point&&d.visible!==false)props.add(equipment(d,cabinetCache,cabinetMaterial));
-  pulseKey=null;visibilityKey=null;wireRecords=new Map(sceneCables(design).map(c=>[c.id,c]));
+  visibilityKey=null;wireRecords=new Map(sceneCables(design).map(c=>[c.id,c]));
   for(const c of wireRecords.values())if(c.visible){const o=cableObject(c,design,pathFor);if(o)wires.add(o)}
   if(fallback){for(const root of [props,wires,garden]){root.updateMatrixWorld(true);root.traverse(o=>{if(!o.isMesh)return;const g=o.geometry,a=g.attributes.position,ix=g.index,glow=g.attributes.strength;
    const p=Array.from({length:a.count},(_,i)=>new T.Vector3().fromBufferAttribute(a,i).applyMatrix4(o.matrixWorld));
@@ -236,14 +224,20 @@ export function stageRenderer(scene,pathFor){
     faces.push({a:p[j],b:p[k],c:p[l],day:tint?.getHexString(),night:tint?.multiplyScalar(.42).getHexString(),material:o.material,object:o,wiring:root===wires,glow:glow?(glow.getX(j)+glow.getX(k)+glow.getX(l))/3:null})}
   })}}
  }
- function update(state,color,time){energy(state,time);const selCable=wireRecords.has(state.sel),drawing=state.mode==="cable";wires.visible=state.wiring||selCable||drawing||!!state.design?.devices.some(d=>d.id===state.sel);
+ function update(state,color,time){const selCable=wireRecords.has(state.sel),drawing=state.mode==="cable";wires.visible=state.wiring||selCable||drawing||!!state.design?.devices.some(d=>d.id===state.sel);
   const filter=state.wiringFilter||"all";
   if(visibilityKey!==state.design||visibilitySel!==state.sel||visibilityWiring!==state.wiring||visibilityFilter!==filter||visibilityMode!==state.mode){visibilityKey=state.design;visibilitySel=state.sel;visibilityWiring=state.wiring;visibilityFilter=filter;visibilityMode=state.mode;
-  for(const g of wires.children){const c=wireRecords.get(g.userData.entity);if(!c)continue;const hasBox=state.design.devices.some(d=>d.id===state.sel);const focus=c.id===state.sel||connected(c,state.sel,state.design);const matches=filter==="all"||cableGroup(c.kind)===filter;const show=(focus&&matches)||((state.wiring||drawing)&&!c.inferred&&matches)||c.id===state.sel;g.visible=show&&c.id!==previewId;const mat=g.children[0].material;mat.color.set(c.color).multiplyScalar(hasBox&&!focus?.26:focus?1.55:1)}}
+  flowPaths=[];
+  const hasBox=state.design.devices.some(d=>d.id===state.sel);
+  for(const g of wires.children){const c=wireRecords.get(g.userData.entity);if(!c)continue;const focus=c.id===state.sel||connected(c,state.sel,state.design);g.visible=cableVisible(c,state)&&c.id!==previewId;const mat=g.children[0].material;
+   const power=cableGroup(c.kind)==="power";
+   mat.color.set(c.color).multiplyScalar(hasBox&&!focus?.26:power?.56:focus?1.55:1);
+   if(wires.visible&&g.visible&&g.userData.flow&&(power||(hasBox&&focus)))flowPaths.push(g.userData.flow);
+  }}
   for(const {f,mat,lens,light} of emitters){const c=color(f,0,time,state.play);mat.uniforms.tint.value.copy(c);mat.uniforms.gain.value=state.night?1:.62;lens.color.copy(c);
    const u=projector.entry(light)?.material.uniforms;if(u){u.tint.value.copy(c);u.gain.value=mat.uniforms.gain.value}}
  }
- function software(out,screen,night){if(pulseMesh.visible){const attr=pulseGeo.attributes.position;for(let i=0;i<attr.count;i++){const p=screen(new T.Vector3().fromBufferAttribute(attr,i));out.push({...p,z:p.z-.00001,c:"#fff1ac"})}}for(const f of faces){if(f.wiring&&(!wires.visible||!f.object.parent.visible))continue;const a=screen(f.a),b=screen(f.b),c=screen(f.c);if(a.z< -1||a.z>1)continue;
+ function software(out,screen,night){for(const f of faces){if(f.wiring&&(!wires.visible||!f.object.parent.visible))continue;const a=screen(f.a),b=screen(f.b),c=screen(f.c);if(a.z< -1||a.z>1)continue;
   const mat=f.material,fill=(night?f.night:f.day)??(mat.color||mat.uniforms.tint.value).getHexString();out.push({a,b,c,z:(a.z+b.z+c.z)/3,fill:"#"+fill,alpha:f.glow===null?1:f.glow*mat.uniforms.gain.value})}}
  function pick(ray){const hits=ray.intersectObjects(wires.visible?[props,wires,garden]:[props,garden],true);
   for(const hit of hits){if(!hit.object.visible||!hit.object.parent.visible)continue;for(let o=hit.object;o;o=o.parent){if(o.userData.entity)return {id:o.userData.entity,distance:hit.distance}}}return null}
@@ -252,6 +246,6 @@ export function stageRenderer(scene,pathFor){
   if(!group||group.userData.kind!=="shrub")return null;
   return group.userData.envelope??=canopyEnvelope(group.children[0].geometry.attributes.position.array);
  }
- return {sync,update,software,pick,bushEnvelope,setPreviewCable,clearPreviewCable,shadows:projector.shadows,overlay:projector.overlay,animated:()=>pulseMesh.visible,surfaces:()=>garden.children.flatMap(g=>g.children),dispose(){disposeGroup(props);disposeGroup(wires);disposeGroup(previewWire);disposeGroup(garden);for(const geo of cabinetCache.values())geo.dispose();cabinetCache.clear();cabinetMaterial.dispose();projector.dispose();pulseGeo.dispose();pulseMat.dispose();scene.remove(pulseMesh);cached.clear();scene.remove(props,wires,previewWire,garden)}};
+ return {sync,update,software,pick,bushEnvelope,setPreviewCable,clearPreviewCable,shadows:projector.shadows,overlay:projector.overlay,flowPaths:()=>flowPaths,surfaces:()=>garden.children.flatMap(g=>g.children),dispose(){disposeGroup(props);disposeGroup(wires);disposeGroup(previewWire);disposeGroup(garden);for(const geo of cabinetCache.values())geo.dispose();cabinetCache.clear();cabinetMaterial.dispose();projector.dispose();cached.clear();scene.remove(props,wires,previewWire,garden)}};
 }
 

@@ -4,7 +4,7 @@ import {Ray,Vector3} from "three";
 import {pickLineSnap,parallelBundlePoint} from "../lib/line-handles.js";
 import {resolveCableDrag} from "../lib/surface-fit.js";
 import {finishCableRoute} from "../lib/route-edit.js";
-import {cablePoints,endpoints,outputPoint} from "../lib/stage.js";
+import {cablePoints,cableVisible,endpoints,outputPoint} from "../lib/stage.js";
 
 test("snap acquisition and release are measured in screen pixels at every zoom",()=>{
  for(const zoom of [1,8,32]){
@@ -71,4 +71,19 @@ test("moving either controller follows its socket and preserves all interior ben
   const design={devices:[device("a",a),device("b",b)],fixtures:[]};
   assert.deepEqual(cablePoints(cable,design),[outputPoint(design.devices[0],3),bend,endpoints(design)[1].point]);
  }
+});
+
+test("deselecting a moved controller lead restores its original visibility",()=>{
+ const design={devices:[{id:"box"}],fixtures:[{id:"strand",device:"box"}]};
+ const state={design,sel:"",mode:"select",wiring:true,wiringFilter:"all"};
+ const lead={id:"cord-strand",from:"f/strand",to:"d/box",kind:"power",visible:true};
+ for(const cable of [lead,{...lead,inferred:true}]){
+  assert.equal(cableVisible(cable,state),false);
+  assert.equal(cableVisible(cable,{...state,sel:"box"}),true);
+  assert.equal(cableVisible(cable,{...state,wiring:false,sel:cable.id}),true);
+ }
+ const explicit={...lead,id:"extension"};
+ assert.equal(cableVisible(explicit,state),true);
+ assert.equal(cableVisible(explicit,{...state,wiring:false}),false);
+ assert.equal(cableVisible(explicit,{...state,wiringFilter:"data"}),false);
 });

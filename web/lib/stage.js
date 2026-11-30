@@ -74,7 +74,19 @@ export function outputPoint(d,port=1,fixtureType){
  if(standalone[d.model])return devicePoint(d,...deviceInlet(d));
  return devicePoint(d,((port-1)%4-1.5)*.083,.095+Math.floor(((port-1)%16)/4)*.043,.19);
 }
-export function connected(c,id,design){return [c.from,c.to].some(key=>key==="d/"+id||design.fixtures.some(f=>f.device===id&&key==="f/"+f.id))}
+export function connected(c,id,design){return !!id&&[c.from,c.to].some(key=>key==="d/"+id||design.fixtures.some(f=>f.device===id&&key==="f/"+f.id))}
+
+export function cableVisible(c,state){
+ if(!c.visible)return false;
+ if(c.id===state.sel)return true;
+ const filter=state.wiringFilter||"all";
+ if(filter!=="all"&&filter!==cableGroup(c.kind))return false;
+ if(state.sel&&connected(c,state.sel,state.design))return true;
+ // Editing a generated controller lead materializes its waypoints, but the
+ // stable fixture-based ID still identifies it in older saved designs.
+ const controllerLead=c.inferred||[c.from,c.to].some(end=>end?.startsWith("f/")&&c.id==="cord-"+end.slice(2));
+ return (state.wiring||state.mode==="cable")&&!controllerLead;
+}
 export function cablePoints(c,design){const ends=endpoints(design);const pts=c.points.map(p=>[...p]);
  if(pts.length){
   const a=ends.find(e=>e.id===c.from),b=ends.find(e=>e.id===c.to);

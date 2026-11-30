@@ -451,7 +451,7 @@ export default function Studio(){
   const mod=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
   if(mod&&k==="k"){e.preventDefault();if(dialog?.kind==="palette")close();else if(!dialog)dlg({kind:"palette"});return}
   if(dialog||e.target.closest?.("input,textarea,select,[contenteditable=true]"))return;
-  if(e.key==="Escape"){if(mode==="cable"||mode==="box"){cancelPlacement();return}if(engine.current?.selectedWaypoint()){engine.current.clearWaypoint();return}if(!selection.length)setBoxTool(false);reset();pick("");setMobile(false);return}
+  if(e.key==="Escape"){if(mode==="cable"||mode==="box"){cancelPlacement();return}if(engine.current?.selectedWaypoint()){engine.current.clearWaypoint();if(!c)return}if(!selection.length)setBoxTool(false);reset();pick("");setMobile(false);return}
   if(mod){
    if(tab==="Show")return;
    const editing=tab==="Layout"&&mode==="select",text=!!window.getSelection?.()?.toString();
