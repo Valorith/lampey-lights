@@ -1,3 +1,5 @@
+import {fitBushNet} from "./bush-net.js";
+
 export const plantCatalog={
  deciduous:{name:"Winter maple",height:6,width:4.6},
  birch:{name:"Paper birch",height:6.5,width:3.6},
@@ -30,7 +32,9 @@ export function branchTip(p,index){
  return [p.point[0]+Math.sin(a)*radius,p.point[1]+p.height*(level+(index%3)*.085),p.point[2]+Math.cos(a)*radius];
 }
 export function mountedFixture(f,plants){
- const p=plants.find(p=>p.id===f.plant);if(!p||!f.dressing)return f;
+ const p=plants.find(p=>p.id===f.plant);
+ if(f.shape==="bushNet"&&f.plant)return fitBushNet(f,p)??{...f,plant:undefined};
+ if(!p||!f.dressing)return f;
  const end=plants.find(p=>p.id===f.endPlant)||p,points=[];
  if(f.dressing==="pendant"||f.dressing==="drop"){
   const a=branchTip(p,f.branchA??0),center=[a[0],a[1]-(f.drop??.7),a[2]];

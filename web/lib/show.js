@@ -1,4 +1,5 @@
 import {minFm,maxFm} from "./fm-sign.js";
+import {bushNetLayout} from "./bush-net.js";
 import {propertyPlants,species,dressings} from "./garden.js";
 import {z} from "zod";
 import {beamDefaults,cableKinds,floodScale,mountRotation,propPattern} from "./stage.js";
@@ -9,7 +10,7 @@ export const id=()=>crypto.randomUUID();
 export const mountNames={...windowNames,"rear.addition.fascia":"Rear deck and gable fascia","front.upper-eave":"Upper roofline","porch.fascia":"Porch fascia","porch.rail.left":"Left porch rail","porch.rail.right":"Right porch rail","dormer.left":"Left dormer","dormer.right":"Right dormer","garage.1":"Garage door 1","garage.2":"Garage door 2","pool.fence.back":"Rear pool fence","pool.fence.chimney-side":"Chimney-side fence","pool.fence.driveway-side":"Driveway-side fence","stairs.upper.a":"Upper stair rail A","stairs.upper.b":"Upper stair rail B","stairs.driveway.a":"Driveway stair rail A","stairs.driveway.b":"Driveway stair rail B"};
 export const protocols={lor:"LOR Regular",elor:"Enhanced LOR",sacn:"Ethernet · E1.31",dmx:"DMX512",pixlink:"PixieLink serial"};
 export const fixtures={pixel:"Smart RGB pixels",rgbw:"Smart RGBW pixels",ac:"AC light string",dc:"Single-color DC",rgb:"Dumb RGB",relay:"On/off prop"};
-export const shapes={run:"Light strand",tree:"Spiral tree",arch:"Arch",star:"Star",wreath:"Wreath",flood:"Floodlight",icicles:"Icicles",net:"Net",matrix:"Pixel matrix",cane:"Candy cane"};
+export const shapes={run:"Light strand",bushNet:"Bush net",tree:"Spiral tree",arch:"Arch",star:"Star",wreath:"Wreath",flood:"Floodlight",icicles:"Icicles",net:"Net",matrix:"Pixel matrix",cane:"Candy cane"};
 export const effects={steady:"Steady",twinkle:"Twinkle",chase:"Chase",fade:"Pulse",alternate:"Alternating colors",cycle:"RGB color cycle"};
 export const palette=["#ffd394","#ff7773","#70e8b0","#88bbff","#bf9aff","#f9fcff","#ffb34d","#43dce6"];
 export const hardware={
@@ -45,7 +46,7 @@ const device=z.object({rotation,locked:z.boolean().default(false),visible:z.bool
 const normal=z.tuple([z.number().min(-1.001).max(1.001),z.number().min(-1.001).max(1.001),z.number().min(-1.001).max(1.001)]);
 const light=z.object({locked:z.boolean().default(false),id:key,name:str.min(1),zone:str.min(1),type:choice(fixtures),shape:choice(shapes),mount:str,points:z.array(pt).min(1).max(160),color:z.string().regex(/^#[a-f0-9]{6}$/i),color2:z.string().regex(/^#[a-f0-9]{6}$/i),effect:choice(effects),count:num(1,2048),size:z.number().min(.1).max(20),brightness:num(1,100),device:str,port:num(1,512),offset:num(1,2048),universe:num(1,63999),slot:num(1,512),visible:z.boolean(),order:z.enum(["RGB","RBG","GRB","GBR","BRG","BGR","RGBW","GRBW"]),notes:z.string().max(800)});
 const plant=z.object({locked:z.boolean().default(false),id:key,name:str.min(1),kind:choice(species),point:pt,height:z.number().min(.2).max(22),width:z.number().min(.2).max(16),rotation:z.number().min(-360).max(360),visible:z.boolean()});
-const plannedLight=light.extend({rotation,openPath:z.boolean().optional(),fmFrequency:z.number().min(minFm).max(maxFm).multipleOf(.1).optional(),visualGroup:z.string().max(80).optional(),normal:normal.nullish(),normals:z.array(normal.nullable()).max(160).optional(),autoCord:z.boolean().optional(),plant:str.optional(),endPlant:str.optional(),dressing:choice(dressings).optional(),branchA:num(0,7).optional(),branchB:num(0,7).optional(),turns:num(1,12).optional(),drop:z.number().min(0).max(8).optional(),icicle:z.number().min(.05).max(3).optional(),points:z.array(pt).max(160),reference:str.default(""),state:z.enum(["Planned","Installed","Needs check","Spare"]).default("Planned"),yaw:z.number().min(-180).max(180).default(0),pitch:z.number().min(-90).max(90).default(beamDefaults.pitch),spread:z.number().min(6).max(110).default(beamDefaults.spread),reach:z.number().min(.5).max(35).default(beamDefaults.reach)});
+const plannedLight=light.extend({rotation,openPath:z.boolean().optional(),bushAspect:z.number().positive().max(80).optional(),fmFrequency:z.number().min(minFm).max(maxFm).multipleOf(.1).optional(),visualGroup:z.string().max(80).optional(),normal:normal.nullish(),normals:z.array(normal.nullable()).max(160).optional(),autoCord:z.boolean().optional(),plant:str.optional(),endPlant:str.optional(),dressing:choice(dressings).optional(),branchA:num(0,7).optional(),branchB:num(0,7).optional(),turns:num(1,12).optional(),drop:z.number().min(0).max(8).optional(),icicle:z.number().min(.05).max(3).optional(),points:z.array(pt).max(160),reference:str.default(""),state:z.enum(["Planned","Installed","Needs check","Spare"]).default("Planned"),yaw:z.number().min(-180).max(180).default(0),pitch:z.number().min(-90).max(90).default(beamDefaults.pitch),spread:z.number().min(6).max(110).default(beamDefaults.spread),reach:z.number().min(.5).max(35).default(beamDefaults.reach)});
 const cable=z.object({detachedLead:z.boolean().optional(),slackFt:z.number().min(0).max(1000).optional(),id:key,name:str.min(1),kind:choice(cableKinds),output:num(1,512).optional(),normals:z.array(normal.nullable()).max(160).optional(),attachment:z.enum(["surface","free"]).default("surface"),color:z.string().regex(/^#[a-f0-9]{6}$/i),from:str,to:str,points:z.array(pt).min(2).max(160),style:z.enum(["corners","smooth","hanging"]),sag:z.number().min(0).max(8),width:z.number().min(.01).max(.18),visible:z.boolean(),notes:z.string().max(800)});
 export const showSchema=z.object({version:z.literal(1),name:str.trim().min(1),fixtures:z.array(plannedLight).max(300),devices:z.array(device).max(200),networks:z.array(net).max(80),plants:z.array(plant).max(150).default(propertyPlants),cables:z.array(cable).max(300).default([])}).superRefine((d,c)=>{
  const ids=[...d.fixtures,...d.devices,...d.networks,...d.plants,...d.cables].map(x=>x.id);
@@ -68,6 +69,7 @@ export const isSerial=n=>["lor","elor","pixlink"].includes(n?.protocol);
 export function wirePoints(f){
  if(!f.points.length)return [];
  if(f.shape==="run")return f.points;
+ if(f.shape==="bushNet")return bushNetLayout(f,false).bulbs;
  const points=fixturePattern(f);
  if(!f.rotation||f.shape==="flood")return points;
  const base=f.points[0],turn=mountRotation(f.normal,f.rotation);

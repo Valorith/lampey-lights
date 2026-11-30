@@ -98,6 +98,17 @@ export function plantMesh(plant, coarse = false) {
  } else if(kind==="shrub") {
   const leaves=["#526b37","#638046","#78904c","#819b57","#46663b"];
   for(let i=0;i<8;i++) limb(origin,anchor(i),.021,.002,bark);
+  // Deep foliage fills the interior while individual new shoots break the silhouette.
+  const core=[];
+  for(let j=0;j<=8;j++){
+   const phi=Math.PI*j/8;
+   core.push(Array.from({length:20},(_,i)=>polar(i*tau/20,.39*Math.sin(phi)*(.96+.05*random()),.49+.39*Math.cos(phi))));
+  }
+  for(let j=0;j<8;j++)for(let i=0;i<20;i++){
+   const k=(i+1)%20,tint=.68+.22*(1-j/8);
+   facet(core[j][i],core[j+1][i],core[j][k],"#375532",tint);
+   facet(core[j][k],core[j+1][i],core[j+1][k],"#3d5e37",tint);
+  }
   const count=coarse?54:155;
   for(let i=0;i<count;i++) {
    const a=i*2.39996, y=(i+.5)/count, r=.45*Math.sqrt(Math.max(0,1-((y-.50)/.52)**2))*(.92+.08*random());
@@ -107,6 +118,21 @@ export function plantMesh(plant, coarse = false) {
     const color=leaves[(i+j%2)%leaves.length];
     facet(crown,rim[j],rim[(j+1)%6],color,.72+.28*y);
     if(!coarse&&j%2===0)spray(rim[j],rim[j].clone().add(polar(a+j,.049,.045)),polar(a+j+1.57,1,0),.018,color,1);
+   }
+  }
+  const shoots=coarse?42:290;
+  for(let i=0;i<shoots;i++){
+   const a=i*2.39996+.12*random(),y=(i+.5)/shoots,r=.46*Math.sqrt(Math.max(0,1-((y-.5)/.52)**2));
+   const stem=polar(a,r*(.94+.05*random()),.065+.87*y),size=.028+.020*random();
+   const along=polar(a+Math.PI/2,1,0),out=polar(a,1,0);
+   for(const sign of [-1,1]){
+    const base=stem.clone(),tip=base.clone().addScaledVector(along,sign*size).addScaledVector(out,size*.62);
+    tip.y+=size*(.28+.52*random());
+    const center=between(base,tip,.54),ridge=center.clone().addScaledVector(out,size*.15);
+    const left=center.clone(),right=center.clone();left.y+=size*.32;right.y-=size*.32;
+    const pigment=leaves[(i+(sign+1)/2)%leaves.length],shade=.77+.23*y;
+    facet(base,left,ridge,pigment,shade);facet(left,tip,ridge,pigment,shade*1.07);
+    facet(base,ridge,right,pigment,shade*.85);facet(ridge,tip,right,pigment,shade*.91);
    }
   }
  } else {

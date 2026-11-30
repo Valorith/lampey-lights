@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {beamDefaults} from "../lib/stage";
+import {strandToBush} from "../lib/bush-net.js";
 import {fixtureRectangle} from "../lib/strand-rect.js";
 import {fmMessage,minFm,maxFm} from "../lib/fm-sign.js";
 import {I} from "./ui-kit";
@@ -11,6 +12,15 @@ export function Modal({title,close,children,className}){
 }
 export function Field({label,children,wide}){return <label className={wide?"field wide":"field"}><span>{label}</span>{children}</label>}
 const sideNames=["Top","Right","Bottom","Left"];
+export function BushFitForm({fixture,choices,commit,close}){
+ const [selected,select]=useState(fixture.plant||choices[0]?.id||"");
+ return <Modal title="Fit to bush" close={close}><form onSubmit={e=>{e.preventDefault();if(selected)commit(selected)}}>
+  <Field label="Bush"><select data-focus value={selected} onChange={e=>select(e.target.value)}>
+   {choices.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+  </select></Field>
+  <footer><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={!choices.some(p=>p.id===selected)}>Fit lights</button></footer>
+ </form></Modal>
+}
 const previewEdges=["M36 28H204","M204 28V112","M204 112H36","M36 112V28"];
 export function RectangleSideForm({commit,close}){
  const [side,setSide]=useState(null);
@@ -51,13 +61,20 @@ export function FixtureForm({initial,design,commit,close,remove,existing,transfo
  const pickMode=v.shape==="run"?"draw":"prop";
  function submit(e){e.preventDefault();let f={...v,name:v.name.trim(),zone:v.zone.trim(),state:v.state||"Planned",reference:v.reference||""};
   if(!f.name||!f.zone)return;
+  if(f.shape==="bushNet"&&initial.shape==="run"&&placement==="keep"){
+   const bush=strandToBush({...f,shape:"run"});
+   if(bush)f={...bush,size:v.size===initial.size?bush.size:v.size};
+  }
+  if(f.shape!=="bushNet")delete f.bushAspect;
   if(f.shape!==initial.shape){delete f.icicle;delete f.fmFrequency;delete f.normals}
-  if(placement!=="keep"||f.shape!=="run"){delete f.plant;delete f.dressing;delete f.endPlant}
+  const keepBush=placement==="keep"&&initial.shape==="bushNet"&&f.shape==="bushNet";
+  if(placement!=="keep"||(f.shape!=="run"&&!keepBush)){delete f.plant;delete f.dressing;delete f.endPlant}
   if(placement==="mount"){const points=mounts[f.mount]||Object.values(mounts)[0];f.points=f.shape==="run"?points:[points[0]]}
   if(placement==="later"||placement==="pick"){f.points=[];f.mount=""}
   if(f.shape!=="run"&&f.points.length>1)f.points=[f.points[0]];
   if(f.shape==="run"&&f.points.length===1){
    f.points=placement==="keep"&&initial.shape!=="run"?wirePoints(initial):[];
+   if(f.points.length>160){const full=f.points;f.points=Array.from({length:160},(_,i)=>full[Math.round(i*(full.length-1)/159)])}
    f.mount="";
   }
   if(f.fmFrequency&&!fixtureRectangle(f))delete f.fmFrequency;
@@ -71,7 +88,7 @@ export function FixtureForm({initial,design,commit,close,remove,existing,transfo
  <Field label="Placement"><select disabled={v.locked} value={placement} onChange={e=>{setPlacement(e.target.value);if(e.target.value==="mount"&&!v.mount)update("mount","porch.fascia")}}>{existing&&<option value="keep">Keep position</option>}<option value="mount">Use house feature</option><option value="pick">{v.shape==="run"?"Draw on model":"Place on model"}</option><option value="later">Place later</option></select></Field>
  {placement==="mount"&&field("House feature","mount",mountNames)}
  {v.shape==="flood"&&<>{number("Aim left / right (°)","yaw",180,-180)}{number("Aim elevation (°)","pitch",90,-90)}{number("Beam angle (°)","spread",110,6)}{number("Throw (m)","reach",35,.5,.1)}</>}
- {v.shape!=="run"&&field("Prop height (m)","size",null,{input:{type:"number",required:true,min:.1,max:20,step:"any",disabled:v.locked}})}</>}
+ {v.shape!=="run"&&field("Prop height (m)","size",null,{input:{type:"number",required:true,min:.1,max:20,step:"any",disabled:v.locked||(v.shape==="bushNet"&&v.plant&&placement==="keep")}})}</>}
  </div>{details&&<><h3>Appearance</h3><div className="fields">{field("Effect","effect",effects)}{number("Brightness (%)","brightness",100)}{isPixel(v)&&field("Color order","order",Object.fromEntries(["RGB","RBG","GRB","GBR","BRG","BGR","RGBW","GRBW"].map(x=>[x,x])))}
  <Field label="Light color" wide><div className="swatches">{palette.map(c=><button type="button" aria-label={"Choose "+c} aria-pressed={v.color===c} key={c} style={{background:c}} onClick={()=>update("color",c)}/>)}<input aria-label="Custom light color" type="color" value={v.color} onChange={e=>update("color",e.target.value)}/></div></Field>
  {v.effect==="alternate"&&field("Second color","color2",null,{input:{type:"color"}})}</div>

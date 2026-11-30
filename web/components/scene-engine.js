@@ -1,3 +1,4 @@
+import {bushNetLayout} from "../lib/bush-net.js";
 import {fmSignLayout} from "../lib/fm-sign.js";
 import {bindPropGestures} from "./prop-gestures.js";
 import {sceneProp,moveProp} from "../lib/prop-transform.js";
@@ -27,7 +28,7 @@ export const viewNames=Object.keys(views);
 const onBuilding=f=>f?.shape==="run"&&!f.plant;
 const mountPoint=(f,p)=>onBuilding(f)?clearWindowTrim(p):p;
 function samples(f,path,slotIndex=0,slotCount=1){
- const pts=path.map(vec);if(pts.length<=1)return pts;
+ const pts=path.map(vec);if(pts.length<=1||f.shape==="bushNet")return pts;
  if(f.shape==="flood")return [vec(lampOrigin(f)).addScaledVector(vec(beamDirection(f)),.09*floodScale(f))];
  if(isIcicle(f))return icicleBulbs(path,Math.min(f.count,1024),f.icicle,slotIndex,slotCount).map(p=>vec(onBuilding(f)?clearWindowTrim(p):p));
  const dist=[0];for(let i=1;i<pts.length;i++)dist.push(dist[i-1]+pts[i].distanceTo(pts[i-1]));
@@ -173,6 +174,8 @@ export function createScene(host,events){
     vgIndex.set(f.visualGroup,slot+1);
    }
    const sign=fmSignLayout(f);
+   const bush=f.shape==="bushNet"&&f.plant?state.design.plants?.find(p=>p.id===f.plant):undefined;
+   const net=f.shape==="bushNet"?bushNetLayout(f,true,stage.bushEnvelope(f.plant||f.id),bush):null;
    let board=null;
    if(sign){
     const geometry=new T.BufferGeometry();
@@ -182,11 +185,17 @@ export function createScene(host,events){
     board.userData.fixtureId=f.id;
     scene.add(board);
    }
-   return {f,sign,board,pts:sign?sign.leds.map(vec):samples(f,fixturePath(f),slot,slots),off:state.design.devices.find(d=>d.id===f.device)?.offPorts?.includes(f.port)};
+   if(net&&gl){
+    const geometry=new T.BufferGeometry().setFromPoints(net.wire.map(vec));
+    board=new T.LineSegments(geometry,new T.LineBasicMaterial({color:0x29392c,transparent:true,opacity:.74,depthWrite:false}));
+    scene.add(board);
+   }
+   const diameter=sign?sign.pitch*.9:net?Math.min(.125,.058*f.size+.027)*(state.night?1.55:1):0;
+   return {f,sign,board,net,diameter,pts:net?net.bulbs.map(vec):sign?sign.leds.map(vec):samples(f,fixturePath(f),slot,slots),off:state.design.devices.find(d=>d.id===f.device)?.offPorts?.includes(f.port)};
   });
   const total=runs.reduce((n,r)=>n+r.pts.length,0);coords=new Float32Array(total*3);colors=new Float32Array(total*3);
   const diameters=new Float32Array(total);
-  let k=0;for(const r of runs)for(const p of r.pts){p.toArray(coords,k);diameters[k/3]=r.sign?r.sign.pitch*.9:0;k+=3}
+  let k=0;for(const r of runs)for(const p of r.pts){p.toArray(coords,k);diameters[k/3]=r.diameter;k+=3}
   const geo=new T.BufferGeometry();geo.setAttribute("diameter",new T.BufferAttribute(diameters,1));geo.setAttribute("position",new T.BufferAttribute(coords,3));geo.setAttribute("color",new T.BufferAttribute(colors,3));
   mat=new T.ShaderMaterial({vertexColors:true,transparent:true,depthWrite:false,blending:T.AdditiveBlending,uniforms:{pixelScale:{value:1},night:{value:state.night?1:0}},vertexShader:"varying vec3 v; attribute float diameter; uniform float pixelScale; uniform float night; void main(){v=color;vec4 p=modelViewMatrix*vec4(position,1.);gl_PointSize=diameter>0.?max(1.,diameter*pixelScale/max(.08,-p.z)):clamp((night>.5?200.:120.)/max(1.,-p.z),3.,18.);gl_Position=projectionMatrix*p;}",fragmentShader:"varying vec3 v;void main(){float r=length(gl_PointCoord-.5)*2.;if(r>1.||max(v.r,max(v.g,v.b))<.0001)discard;float glow=exp(-4.*r*r);gl_FragColor=vec4(mix(v,vec3(1.),.42*exp(-28.*r*r)),glow);}"});
   bulbs=new T.Points(geo,mat);bulbs.frustumCulled=false;scene.add(bulbs);invalidate()
@@ -207,14 +216,14 @@ export function createScene(host,events){
   };
   stage.update(state,(f,i,t,playing)=>sampleColor(f,i,1,t,playing),time);
   const pixelScale=h*cam.projectionMatrix.elements[5]/2;
-  for(const {f,pts,sign,off:disabled} of runs){
+  for(const {f,pts,diameter,off:disabled} of runs){
    pts.forEach((point,index)=>{
     const color=disabled&&!state.allOn?new T.Color(0):sampleColor(f,index,pts.length,time,state.play);
     color.toArray(colors,k);k+=3;
     const pixel={...screen(point),id:f.id,c:"#"+color.getHexString()};
-    if(!gl&&sign){
+    if(!gl&&diameter){
      const depth=-point.clone().applyMatrix4(cam.matrixWorldInverse).z;
-     pixel.radius=Math.max(.5,sign.pitch*.45*pixelScale/Math.max(.08,depth));
+     pixel.radius=Math.max(.65,diameter*.5*pixelScale/Math.max(.08,depth));
     }
     projection.push(pixel);
    });
@@ -235,6 +244,13 @@ export function createScene(host,events){
    const key=[...cam.matrixWorld.elements,w,h,state.sel,state.wiring].join(",");
    if(!depthCache||key!==depthKey){depthKey=key;depthCache=depthAtPoints(faces,w,h)}
    faces.sort((a,b)=>b.z-a.z);for(const f of faces){ctx.globalAlpha=f.alpha??1;if(f.a){ctx.fillStyle=f.fill;ctx.beginPath();ctx.moveTo(f.a.x,f.a.y);ctx.lineTo(f.b.x,f.b.y);ctx.lineTo(f.c.x,f.c.y);ctx.closePath();ctx.fill()}}ctx.globalAlpha=1;
+   ctx.strokeStyle=state.night?"#233529":"#374832";ctx.lineWidth=1;
+   ctx.beginPath();
+   for(const {net} of runs)if(net)for(let i=0;i<net.wire.length;i+=2){
+    const a=screen(vec(net.wire[i])),b=screen(vec(net.wire[i+1]));
+    if(depthCache({x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2})){ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y)}
+   }
+   ctx.stroke();
    for(const p of [...projection,...faces.filter(f=>!f.a)]){if(!depthCache(p)||p.c==="#000000")continue;ctx.fillStyle=p.c;ctx.beginPath();ctx.arc(p.x,p.y,p.radius??2,0,Math.PI*2);ctx.fill()}
   }
   function line(points,color,dash=[]){if(!points.length)return;ink.strokeStyle=color;ink.lineWidth=1.6;ink.setLineDash(dash);ink.beginPath();points.forEach((p,i)=>{const v=screen(vec(p));if(i)ink.lineTo(v.x,v.y);else ink.moveTo(v.x,v.y)});ink.stroke();ink.setLineDash([])}
@@ -582,7 +598,7 @@ export function createScene(host,events){
   const label=labels.find(l=>Math.abs(l.x-hit.x)<l.w/2&&hit.y>=l.y&&hit.y<=l.y+21);
   if(label)return label.id;
   const point=projection.filter(p=>Math.hypot(p.x-hit.x,p.y-hit.y)<10&&p.z>=-1&&p.z<=1).sort((a,b)=>a.z-b.z)[0];
-  const board=ray.intersectObjects(runs.filter(r=>r.board).map(r=>r.board),false)[0];
+  const board=ray.intersectObjects(runs.filter(r=>r.sign).map(r=>r.board),false)[0];
   const object=stage.pick(ray);
   if(board&&board.distance<=hit.distance+.08&&(!object||board.distance<=object.distance))return board.object.userData.fixtureId;
   if(point&&object&&state.design?.plants?.some(p=>p.id===object.id))return point.id;

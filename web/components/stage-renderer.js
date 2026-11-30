@@ -1,4 +1,5 @@
 import {hardware} from "../lib/show";
+import {bushPlant,canopyEnvelope} from "../lib/bush-net.js";
 import {plantMesh} from "./plant-mesh.js";
 import {cabinetGeometry} from "./controller-mesh.js";
 import {cabinets} from "../lib/controller-layout.js";
@@ -198,7 +199,8 @@ export function stageRenderer(scene,pathFor){
   if(design===lastDesign&&targets.length===lastModel)return;lastDesign=design;lastModel=targets.length;
   disposeGroup(props);disposeGroup(wires);emitters=[];faces=[];
   const visible=new Set();
-  for(const p of design.plants||[])if(p.visible){
+  const planting=[...(design.plants||[]),...design.fixtures.filter(f=>f.shape==="bushNet"&&!f.plant&&f.visible&&f.points.length).map(bushPlant)];
+  for(const p of planting)if(p.visible){
    visible.add(p.id);
    let group=plantObjects.get(p.id);
    if(group?.userData.kind!==p.kind){
@@ -209,7 +211,7 @@ export function stageRenderer(scene,pathFor){
    group.rotation.y=T.MathUtils.degToRad(p.rotation);group.updateMatrixWorld(true);
   }
   for(const [id,group] of plantObjects)if(!visible.has(id)){garden.remove(group);disposeGroup(group);plantObjects.delete(id)}
-  const gardenKey=JSON.stringify(design.plants);const surfaces=[...targets,...garden.children.flatMap(g=>g.children)];
+  const gardenKey=JSON.stringify(planting);const surfaces=[...targets,...garden.children.flatMap(g=>g.children)];
   const retained=new Map(),lit=[];
   for(const f of design.fixtures.filter(f=>f.shape==="flood"&&f.visible&&f.points.length)){
    const {group,lens}=floodHousing(f,vector(beamDirection(f)));props.add(group);
@@ -245,6 +247,11 @@ export function stageRenderer(scene,pathFor){
   const mat=f.material,fill=(night?f.night:f.day)??(mat.color||mat.uniforms.tint.value).getHexString();out.push({a,b,c,z:(a.z+b.z+c.z)/3,fill:"#"+fill,alpha:f.glow===null?1:f.glow*mat.uniforms.gain.value})}}
  function pick(ray){const hits=ray.intersectObjects(wires.visible?[props,wires,garden]:[props,garden],true);
   for(const hit of hits){if(!hit.object.visible||!hit.object.parent.visible)continue;for(let o=hit.object;o;o=o.parent){if(o.userData.entity)return {id:o.userData.entity,distance:hit.distance}}}return null}
- return {sync,update,software,pick,setPreviewCable,clearPreviewCable,shadows:projector.shadows,overlay:projector.overlay,animated:()=>pulseMesh.visible,surfaces:()=>garden.children.flatMap(g=>g.children),dispose(){disposeGroup(props);disposeGroup(wires);disposeGroup(previewWire);disposeGroup(garden);for(const geo of cabinetCache.values())geo.dispose();cabinetCache.clear();cabinetMaterial.dispose();projector.dispose();pulseGeo.dispose();pulseMat.dispose();scene.remove(pulseMesh);cached.clear();scene.remove(props,wires,previewWire,garden)}};
+ function bushEnvelope(id){
+  const group=plantObjects.get(id);
+  if(!group||group.userData.kind!=="shrub")return null;
+  return group.userData.envelope??=canopyEnvelope(group.children[0].geometry.attributes.position.array);
+ }
+ return {sync,update,software,pick,bushEnvelope,setPreviewCable,clearPreviewCable,shadows:projector.shadows,overlay:projector.overlay,animated:()=>pulseMesh.visible,surfaces:()=>garden.children.flatMap(g=>g.children),dispose(){disposeGroup(props);disposeGroup(wires);disposeGroup(previewWire);disposeGroup(garden);for(const geo of cabinetCache.values())geo.dispose();cabinetCache.clear();cabinetMaterial.dispose();projector.dispose();pulseGeo.dispose();pulseMat.dispose();scene.remove(pulseMesh);cached.clear();scene.remove(props,wires,previewWire,garden)}};
 }
 

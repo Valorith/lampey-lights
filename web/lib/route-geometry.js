@@ -48,7 +48,7 @@ export function createRouteGeometry(fitted) {
   if (strandFits.has(f)) return strandFits.get(f);
   const raw = wirePoints(f);
   let path = raw;
-  if (fitted && raw.length && !f.plant) {
+  if (fitted && raw.length && !f.plant && f.shape !== "bushNet") {
    if (f.shape === "run") {
     const normal = guideNormal(f.mount);
     path = fitted.route(raw, {normals: normal ? raw.map(() => normal) : f.normals, window:true});

@@ -4,7 +4,7 @@ import {useEffect,useMemo,useRef,useState} from "react";
 import {useProjects} from "../hooks/use-projects";
 import {id,sample,showSchema,defaultNet,defaultDevice,defaultFixture,fixtures,hardware,feet} from "../lib/show";
 import {review,patchText} from "../lib/patch";
-import {Modal,Field,FixtureForm,FmSignForm,RectangleSideForm,NetworkForm,DeviceForm} from "./forms";
+import {Modal,Field,FixtureForm,FmSignForm,RectangleSideForm,BushFitForm,NetworkForm,DeviceForm} from "./forms";
 import {Toolbox,PlantForm,DressForm,CableForm} from "./toolbox";
 import {editRoutePoint} from "../lib/route-edit.js";
 import {sceneProp,updateProp} from "../lib/prop-transform";
@@ -26,6 +26,7 @@ import {DrawBar,PropBar,strandPresets,presetSpacing,toolKeys} from "./draw-bar";
 import {drawTools,toolDefaults,lightCount,seriesName,wallYaw,starFromCircle} from "../lib/draw-tools";
 import {applyRows,copyRows,findRow,pasteRows,removeRows,selectionCentre,setIcicleDrop,transformRows,translateRow} from "../lib/selection.js";
 import {convertToRectangle,fixtureRectangle,nearestWindowMount,rectangleSideOrder,removeRectangleSide} from "../lib/strand-rect.js";
+import {bushChoices,fitBushNet,strandToBush} from "../lib/bush-net.js";
 import {fmMessage} from "../lib/fm-sign.js";
 import {isIcicle,toIcicle,icicleDrops,defaultDrop} from "../lib/icicle.js";
 import {agentTools} from "../lib/agent-tools.js";
@@ -97,7 +98,9 @@ export default function Studio(){
  function upsert(group,row){
   if(group==="cables"&&row.inferred){const {inferred,...custom}=row;row=custom}
   const old=group==="fixtures"&&design.fixtures.find(f=>f.id===row.id);
-  let next=old&&(old.port!==row.port||old.device!==row.device)?applyPatch(design,row):updateProp(design,group,row);
+  const base=old?.visualGroup&&old.shape!==row.shape?unmergeFixturesVisually(design,[old.id]):design;
+  if(base!==design)row={...row,visualGroup:undefined};
+  let next=old&&(old.port!==row.port||old.device!==row.device)?applyPatch(base,row):updateProp(base,group,row);
   if(group==="fixtures"&&row.visualGroup&&(!old||old.points!==row.points||old.size!==row.size||old.yaw!==row.yaw||old.rotation!==row.rotation||old.icicle!==row.icicle)){
    next=syncVisualGroupGeometry(next,row);
   }
@@ -591,6 +594,7 @@ export default function Studio(){
        {f.fmFrequency&&<TransformAction icon="rect" onSelect={()=>upsert("fixtures",{...f,fmFrequency:undefined})}>Back to rectangle</TransformAction>}
       </TransformSection>}
       {strand&&!f.fmFrequency&&<TransformSection>
+       <TransformAction icon="tree" onSelect={()=>{const bush=strandToBush(f,engine.current?.groundAt);if(bush)upsert("fixtures",bush)}}>Bush net</TransformAction>
        {star&&<TransformAction icon="star" onSelect={()=>upsert("fixtures",{...f,...star,mount:""})}>Star</TransformAction>}
        {isIcicle(f)
         ?<TransformAction icon="strand" onSelect={()=>makeStrand(f)}>Plain strand</TransformAction>
@@ -603,7 +607,9 @@ export default function Studio(){
       </TransformSection>}
       {isIcicle(f)&&<DropLengths value={f.icicle} onChange={icicle=>upsert("fixtures",{...f,icicle})}/>}
       {!f.fmFrequency&&<TransformSection>
-       {f.plant?<TransformAction icon="tree" onSelect={()=>plantLights(null,f)}>Mounting…</TransformAction>
+       {f.shape==="bushNet"&&<TransformAction icon="magnet" disabled={!bushChoices(f,design.plants).length} onSelect={()=>dlg({kind:"fitBush",id:f.id})}>Fit to bush…</TransformAction>}
+       {f.shape==="bushNet"&&f.plant?<TransformAction icon="tree" onSelect={()=>upsert("fixtures",{...f,plant:undefined,endPlant:undefined})}>Detach from bush</TransformAction>
+        :f.plant?<TransformAction icon="tree" onSelect={()=>plantLights(null,f)}>Mounting…</TransformAction>
         :!f.points.length?<TransformAction icon="pin" onSelect={()=>begin(f,f.shape==="run"?"draw":"prop")}>Place on model</TransformAction>
         :f.shape==="run"?<TransformAction icon="move" onSelect={()=>setMode("edit")}>Move points</TransformAction>
         :<TransformAction icon="move" onSelect={()=>begin(f,"prop")}>Move on model</TransformAction>}
@@ -668,6 +674,11 @@ export default function Studio(){
  {dialog?.kind==="plant"&&<PlantForm initial={dialog.v} transform={dialog.transform} close={close} remove={()=>remove("plants",dialog.v)} commit={v=>{upsert("plants",v);close()}}/>}
  {dialog?.kind==="dress"&&<DressForm initial={dialog.v} design={design} close={close} commit={v=>{const fx=mountedFixture(v,design.plants);upsert("fixtures",fx);pick(fx.id);close()}}/>}
  {dialog?.kind==="controller"&&d&&<Controller key={d.id} full {...controllerProps} close={close}/>}
+ {dialog?.kind==="fitBush"&&f?.id===dialog.id&&<BushFitForm fixture={f} choices={bushChoices(f,design.plants)} close={close} commit={id=>{
+  const row=fitBushNet(f,design.plants.find(p=>p.id===id));
+  if(canEdit&&!f.locked&&row)upsert("fixtures",row);
+  close();
+ }}/>}
  {dialog?.kind==="openRectangle"&&f?.id===dialog.id&&<RectangleSideForm close={close} commit={position=>{
   if(canEdit&&dialog.corners===JSON.stringify(f.points)){
    const opened=removeRectangleSide(f,dialog.order[position]);
