@@ -3,6 +3,21 @@
 // fitted route between two waypoints and add a bend there when dragged.
 const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
 
+// Distances are CSS pixels at the current zoom. Give the active target a
+// small release margin so neighboring edges don't trade places on every move.
+export function pickLineSnap(candidates,cursor,project,previousKey,reach=10){
+ let best=null,score=Infinity;
+ for(const c of candidates){
+  const s=project(c.point);
+  if(s.z< -1||s.z>1)continue;
+  const px=Math.hypot(s.x-cursor.x,s.y-cursor.y),held=previousKey===c.key;
+  if(px>reach+(held?4:0))continue;
+  const rank=px+(c.bias??0)-(held?3:0);
+  if(rank<score){best=c;score=rank}
+ }
+ return best;
+}
+
 function project(point,path,cum,from){
  let best={s:cum[from]??0,d:Infinity,seg:from};
  for(let i=Math.max(1,from);i<path.length;i++){
@@ -74,7 +89,7 @@ export function locateOnRoute(waypoints,path,x,y,toScreen,maxPx=16){
 
 // Snap a dragged point cleanly beside another cable's run with a side-by-side
 // parallel offset so bundled wires sit next to each other instead of overlapping.
-export function parallelBundlePoint(cursor,normal,otherPath,radiusA=.02,radiusB=.02,maxDist=.22){
+export function parallelBundlePoint(cursor,normal,otherPath,radiusA=.02,radiusB=.02,maxDist=.22,previousSide=null){
  if(!cursor||!otherPath||otherPath.length<2)return null;
  let best=null;
  for(let i=1;i<otherPath.length;i++){
@@ -93,10 +108,11 @@ export function parallelBundlePoint(cursor,normal,otherPath,radiusA=.02,radiusB=
  if(sl<.15){side=[best.dir[2],0,-best.dir[0]];sl=Math.hypot(...side);if(sl<.15)side=[1,0,0];else side=side.map(v=>v/sl)}
  else side=side.map(v=>v/sl);
  const delta=[cursor[0]-best.q[0],cursor[1]-best.q[1],cursor[2]-best.q[2]];
- const sign=(delta[0]*side[0]+delta[1]*side[1]+delta[2]*side[2])<0?-1:1;
+ const offset=delta[0]*side[0]+delta[1]*side[1]+delta[2]*side[2];
+ const sign=previousSide&&Math.abs(offset)<.025?previousSide:offset<0?-1:1;
  const gap=radiusA+radiusB+.016;
  return {
-  distance:best.d,
+  distance:best.d,sideSign:sign,
   anchor:best.q,
   point:[best.q[0]+side[0]*gap*sign,best.q[1]+side[1]*gap*sign,best.q[2]+side[2]*gap*sign],
   normal:un

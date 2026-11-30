@@ -1,5 +1,23 @@
 import {guideNormal} from "./window-mounts.js";
 
+// Collapse accidental near-duplicate clicks, keeping both sockets and matching
+// normals. A bend beside a connected end must never replace that end.
+export function finishCableRoute(cable,points,normals){
+ const kept=[],directions=[],last=points.length-1;
+ for(let i=0;i<points.length;i++){
+  const previous=kept.at(-1),p=points[i];
+  if(previous&&Math.hypot(...p.map((v,k)=>v-previous[k]))<.05){
+   if(i!==last||!cable.to)continue;
+   if(kept.length>1){kept.pop();directions.pop()}
+   else if(!cable.from||p.every((v,k)=>v===previous[k]))continue;
+  }
+  kept.push(p);directions.push(normals[i]??null);
+ }
+ if(kept.length<2||kept.length>160)return null;
+ const {inferred,...row}=cable;
+ return {...row,points:kept,normals:directions};
+}
+
 // Return a new route, leaving the saved coordinates untouched until the fit succeeds.
 export function editRoutePoint(row, action, index, point, normal, lift = 0) {
  const cable = "kind" in row;

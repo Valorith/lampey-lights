@@ -6,8 +6,9 @@ import {id,sample,showSchema,defaultNet,defaultDevice,defaultFixture,fixtures,ha
 import {review,patchText} from "../lib/patch";
 import {Modal,Field,FixtureForm,FmSignForm,RectangleSideForm,BushFitForm,NetworkForm,DeviceForm} from "./forms";
 import {Toolbox,PlantForm,DressForm,CableForm} from "./toolbox";
-import {editRoutePoint} from "../lib/route-edit.js";
+import {editRoutePoint,finishCableRoute} from "../lib/route-edit.js";
 import {sceneProp,updateProp} from "../lib/prop-transform";
+import {BoxBar,RoutingBar} from "./routing-bar";
 import {Controller} from "./controller";
 import {ChannelMatrix} from "./channel-matrix";
 import {ShowStudio} from "./show-studio";
@@ -15,7 +16,7 @@ import {useLorShow} from "../hooks/use-lor-show";
 import {createSceneFrameSampler} from "../lib/lor-engine";
 import {applyPatch,planPatch} from "../lib/matrix";
 import {newPlant,mountedFixture,species} from "../lib/garden";
-import {defaultCable,sceneCables,cablePoints,cableKinds,dataCableKind,measuredLength,routeLength,cordLabel,endpoints,aimAt,detachCables} from "../lib/stage";
+import {defaultCable,sceneCables,cablePoints,cableKinds,cableGroup,dataCableKind,measuredLength,routeLength,cordLabel,endpoints,aimAt,detachCables} from "../lib/stage";
 import {tidyWaypoints} from "../lib/line-handles.js";
 import {Network,Patch,saveFile,exportPatch} from "./records";
 import {I,Tool,Kbd,Toaster,useToasts,usePref} from "./ui-kit";
@@ -41,7 +42,7 @@ const saveKind=s=>s==="Saved"?"ok":/Saving|Opening/.test(s)?"busy":s==="Saved on
 const Bulbs=()=><span className="bulbs" aria-hidden="true"><i/><i/><i/><i/><i/></span>;
 
 function Viewport({state,events,engine}){const host=useRef(null),handlers=useRef(events),latest=useRef(state);handlers.current=events;latest.current=state;
- useEffect(()=>{let cancel=false,instance;import("./scene-engine").then(({createScene})=>{if(cancel)return;instance=createScene(host.current,Object.fromEntries(["pick","editPoint","editLine","editRect","selectPoint","selectMany","place","anchor","ready","fail","propPreview","propDrop","propTransform","shape","finish"].map(k=>[k,(...args)=>handlers.current[k](...args)])));engine.current=instance;instance.update(latest.current)}).catch(()=>handlers.current.fail("Could not start 3D view."));return()=>{cancel=true;instance?.dispose();engine.current=null}},[]);
+ useEffect(()=>{let cancel=false,instance;import("./scene-engine").then(({createScene})=>{if(cancel)return;instance=createScene(host.current,Object.fromEntries(["pick","editPoint","editLine","editRect","selectPoint","selectMany","place","ready","fail","propPreview","propDrop","propTransform","shape","finish"].map(k=>[k,(...args)=>handlers.current[k](...args)])));engine.current=instance;instance.update(latest.current)}).catch(()=>handlers.current.fail("Could not start 3D view."));return()=>{cancel=true;instance?.dispose();engine.current=null}},[]);
  useEffect(()=>{engine.current?.update(state)},[state,engine]);return <div className="sceneHost" ref={host}/>
 }
 
@@ -63,16 +64,19 @@ export default function Studio(){
  // Strand drawing: the active tool and its options persist; series keeps the tool live for one strand after another.
  const [tool,setTool]=usePref("tool","path"),[toolOpts,setToolOpts]=usePref("toolOpts",toolDefaults),[spacing,setSpacing]=usePref("spacing",3),[preset,setPresetName]=usePref("preset","Pixel strand");
  const [series,setSeries]=useState(false),[turn,setTurn]=useState(null),[repeat,setRepeat]=useState(false);
- const [lift,setLift]=useState(0);const draftNormals=useRef([]);const viewport=useRef(null),searchBox=useRef(null),keys=useRef(null);
+ const [lift,setLift]=useState(0);const draftNormals=useRef([]);const returnSelection=useRef(""),searchBox=useRef(null),keys=useRef(null);
  const engine=useRef(null),file=useRef(null);const issues=useMemo(()=>design?review(design):[],[design]);
  const lor=useLorShow(store.id,()=>engine.current?.invalidate?.(),{canEdit:auth.can("show:write")});
  const frameSampler=useMemo(()=>lor.activeSeq&&sceneDesign?createSceneFrameSampler(sceneDesign,lor.activeSeq,lor.frameRef):null,[sceneDesign,lor.activeSeq,lor.frameRef]);
  const showDriving=!!lor.activeSeq&&(lor.playing||lor.currentCs>0);
  const f=design?.fixtures.find(v=>v.id===sel);
  const d=design?.devices.find(row=>row.id===sel),p=design?.plants?.find(row=>row.id===sel),c=useMemo(()=>design?(routes?.cables(design)??sceneCables(design)).find(row=>row.id===sel):null,[design,sel,routes]);
- const cableMeta=useMemo(()=>{if(mode!=="cable"||!pending||!design)return {};const ends=endpoints(design),start=ends.find(e=>e.id===pending.from)?.point||null,end=ends.find(e=>e.id===pending.to)?.point||null;return {cableStart:start,cableMid:draft,cableEnd:end,cablePrev:draft.at(-1)||start,cableFrom:pending.from||"",cableTo:pending.to||"",cableId:pending.id,cableWidth:pending.width,cableAttachment:pending.attachment||"surface",cablePending:pending,cableNormals:[...draftNormals.current]}},[mode,pending,design,draft]);
+ const cableMeta=useMemo(()=>{if(mode!=="cable"||!pending||!design)return {};const posed=routes?.placeBodies(design)??design,ends=endpoints(posed);
+  const sockets=cablePoints({...pending,points:[[0,0,0],[0,0,0]]},posed);
+  const start=ends.some(e=>e.id===pending.from)?sockets[0]:null,end=ends.some(e=>e.id===pending.to)?sockets[1]:null;
+  return {ends,cableStart:start,cableMid:draft,cableEnd:end,cablePrev:draft.at(-1)||start,cableFrom:pending.from||"",cableTo:pending.to||"",cableId:pending.id,cableWidth:pending.width,cableAttachment:pending.attachment||"surface",cablePending:pending,cableNormals:[...draftNormals.current]}},[mode,pending,design,draft,routes]);
  const cableDraft=useMemo(()=>{if(mode!=="cable"||!pending||!design)return draft;return [cableMeta.cableStart,...draft,cableMeta.cableEnd].filter(Boolean)},[mode,pending,design,draft,cableMeta]);
- const ghost=useMemo(()=>!pending?null:mode==="draw"?{color:pending.color,count:pending.count,spacing:series?spacing:0}:mode==="prop"?{...pending,yaw:turn??pending.yaw,autoYaw:turn===null&&pending.shape!=="flood"}:mode==="plant"?pending:null,[pending,mode,series,spacing,turn]);
+ const ghost=useMemo(()=>!pending?null:mode==="draw"?{color:pending.color,count:pending.count,spacing:series?spacing:0}:mode==="prop"?{...pending,yaw:turn??pending.yaw,autoYaw:turn===null&&pending.shape!=="flood"}:mode==="plant"||mode==="box"?pending:null,[pending,mode,series,spacing,turn]);
  const sceneState=useMemo(()=>({active:tab==="Layout",lift,design:sceneDesign,savedDesign:design,sel,multi:selection,boxSelect:boxTool,gizmo:axes,hover,night,allOn,play:play||lor.playing,frameSampler:showDriving?frameSampler:null,labels,wiring,wiringFilter,mode,tool:drawTools[tool]?tool:"path",toolOpts,ghost,draft:cableDraft,routeStyle:mode==="cable"?pending?.style:null,routeSag:pending?.sag,routeColor:pending?.color,...cableMeta}),[tab,lift,sceneDesign,design,sel,selection,boxTool,axes,hover,night,allOn,play,lor.playing,showDriving,frameSampler,labels,wiring,wiringFilter,mode,tool,toolOpts,ghost,cableDraft,pending,cableMeta]);
  const reset=()=>{setDragPreview(null);setMode("select");setDraft([]);setPending(null);setSeries(false);setRepeat(false);setTurn(null)};
  useEffect(()=>{pick("");reset();dlg(null);setPlay(false);filter("")},[store.id]);
@@ -273,7 +277,7 @@ export default function Studio(){
  }
  function routeOutput(fx){const kind=fx.type==="ac"||fx.type==="relay"?"power":fx.type==="pixel"||fx.type==="rgbw"?"pixel":"dc";const cable={...defaultCable(kind),name:(d.name+" · "+fx.name).slice(0,160),from:"d/"+d.id,to:"f/"+fx.id,output:fx.port};begin(cable,"cable")}
  function routeDataLink(box,parentBox){
-  const existing=design.cables.find(x=>[x.from,x.to].includes("d/"+box.id)&&[x.from,x.to].includes("d/"+parentBox.id));
+  const existing=design.cables.find(x=>cableGroup(x.kind)==="data"&&[x.from,x.to].includes("d/"+box.id)&&[x.from,x.to].includes("d/"+parentBox.id));
   if(existing){pick(existing.id);close();return}
   const network=design.networks.find(n=>n.id===box.net);
   const kind=dataCableKind(box,network);
@@ -288,7 +292,7 @@ export default function Studio(){
   begin(cable,"cable");
  }
  function focusCable(cord){close();pick(cord.id)}
- function anchor(x,y,z){const el=viewport.current?.querySelector(".boxPopover");if(!el)return;const area=viewport.current;el.style.left=Math.max(8,Math.min(area.clientWidth-el.offsetWidth-8,x+18))+"px";el.style.top=Math.max(8,Math.min(area.clientHeight-el.offsetHeight-8,y-el.offsetHeight*.65))+"px";el.style.setProperty("--pin-y",Math.max(10,Math.min(el.offsetHeight-10,y-el.offsetTop))+"px");el.style.visibility=z>1||z< -1?"hidden":"visible"}
+ function cancelPlacement(){reset();pick(returnSelection.current||"")}
  function placePlant(plant,point,repeatPlant=false){
   if(design.plants.length>=150&&!design.plants.some(row=>row.id===plant.id)){setError("This show already has 150 plantings.");return}
   upsert("plants",{...plant,point});pick(plant.id);setMobile(false);close();
@@ -302,17 +306,10 @@ export default function Studio(){
    if(!pending.to&&meta.plugId!==pending.from){
     const rawPts=[...(cableMeta.cableStart?[cableMeta.cableStart]:[]),...draft,v];
     const rawNorms=[...(pending.from?[null]:[]),...draftNormals.current,null];
-    const keep=rawPts.map((pt,i)=>!i||Math.hypot(...pt.map((n,k)=>n-rawPts[i-1][k]))>.05);
-    const pts=rawPts.filter((_,i)=>keep[i]),normals=rawNorms.filter((_,i)=>keep[i]);
-    if(pts.length>=2){
-     const row={...pending,to:meta.plugId,points:pts,normals};
-     upsert("cables",row);pick(row.id);reset();
-     if(routes?.cable(row,design)?.obstructed)toast("Drag the red span around the corner to clear it",{id:"cord-blocked"});
-     return;
-    }
+    commitRoute({...pending,to:meta.plugId},rawPts,rawNorms);return;
    }
   }
-  if(cableDraft.length<160){draftNormals.current.push(lift?null:normal);setDraft(a=>[...a,[v[0],v[1]+lift,v[2]]])}
+  if(cableDraft.length<(pending.to?160:159)){draftNormals.current.push(lift?null:normal);setDraft(a=>[...a,[v[0],v[1]+lift,v[2]]])}
   return;
  }
  if(mode==="draw"){if(meta.close){addStrand([...draft,draft[0]],[...draftNormals.current,draftNormals.current[0]]);return}if(draft.length<160){draftNormals.current.push(normal);setDraft(a=>[...a,v])}return}
@@ -323,7 +320,7 @@ export default function Studio(){
   offerMerge(next,row.id);
   if(repeat||meta.shift)setPending({...pending,id:id(),name:seriesName(pending.name,design.fixtures.map(f=>f.name).concat(row.name))});else reset();return}
  if(mode==="box"){const {newNetwork,...row}=pending;if(newNetwork&&!design.networks.some(n=>n.id===newNetwork.id))store.change({...design,networks:[...design.networks,newNetwork],devices:[...design.devices,{...row,point:v,normal}]});else upsert("devices",{...row,point:v,normal})}else if(pending){const next=upsert("fixtures",{...pending,mount:"",normal,points:[v]});pick(pending.id);offerMerge(next,pending.id)}reset()}
- function begin(row,method){if(sceneProp(design,row.id)?.row.locked){setError("Unlock this prop to move it.");return}close();setTab("Layout");setMobile(false);setSeries(false);setRepeat(false);setTurn(null);setPending(row);setDraft([]);setLift(0);draftNormals.current=[];setMode(method);setPlay(false);pick(row.id)}
+ function begin(row,method){if(sceneProp(design,row.id)?.row.locked){setError("Unlock this prop to move it.");return}returnSelection.current=sel;close();setTab("Layout");setMobile(false);setSeries(false);setRepeat(false);setTurn(null);setPending(row);setDraft([]);setLift(0);draftNormals.current=[];setMode(method);setPlay(false);pick(row.id)}
  // Save a drawn strand. In a series the tool stays live with a fresh strand ready for the next one.
  function addStrand(points,normals,mount){
   if(!pending)return;
@@ -344,10 +341,11 @@ export default function Studio(){
   if(mode==="draw"){addStrand(draft,[...draftNormals.current]);return}
   if(!pending||cableDraft.length<2)return;
   const rawNormals=[...(pending.from?[null]:[]),...draftNormals.current,...(pending.to?[null]:[])];
-  const keep=cableDraft.map((pt,i)=>!i||Math.hypot(...pt.map((n,k)=>n-cableDraft[i-1][k]))>.05);
-  const pts=cableDraft.filter((_,i)=>keep[i]),normals=rawNormals.filter((_,i)=>keep[i]);
-  if(pts.length<2)return;
-  const row={...pending,points:pts,normals};
+  commitRoute(pending,cableDraft,rawNormals);
+ }
+ function commitRoute(cable,points,normals){
+  const row=finishCableRoute(cable,points,normals);
+  if(!row){toast("Choose two distinct cable endpoints.");return}
   upsert("cables",row);pick(row.id);reset();
   if(routes?.cable(row,design)?.obstructed)toast("Drag the red span around the corner to clear it",{id:"cord-blocked"});
  }
@@ -453,7 +451,7 @@ export default function Studio(){
   const mod=e.ctrlKey||e.metaKey,k=e.key.toLowerCase();
   if(mod&&k==="k"){e.preventDefault();if(dialog?.kind==="palette")close();else if(!dialog)dlg({kind:"palette"});return}
   if(dialog||e.target.closest?.("input,textarea,select,[contenteditable=true]"))return;
-  if(e.key==="Escape"){if(engine.current?.selectedWaypoint()){engine.current.clearWaypoint();return}if(!selection.length)setBoxTool(false);reset();pick("");setMobile(false);return}
+  if(e.key==="Escape"){if(mode==="cable"||mode==="box"){cancelPlacement();return}if(engine.current?.selectedWaypoint()){engine.current.clearWaypoint();return}if(!selection.length)setBoxTool(false);reset();pick("");setMobile(false);return}
   if(mod){
    if(tab==="Show")return;
    const editing=tab==="Layout"&&mode==="select",text=!!window.getSelection?.()?.toString();
@@ -489,13 +487,13 @@ export default function Studio(){
  };
 
  const sizeAndRotation=activeProp&&<SizeAndRotation onTransform={(op,amount)=>propTransform(activeProp,op,amount)}/>;
- const controllerProps=d&&{box:d,transform:<TransformMenu disabled={d.locked||!canEdit}>
+ const controllerProps=d&&{box:d,canEdit,transform:<TransformMenu disabled={d.locked||!canEdit}>
   <TransformAction icon="pin" onSelect={()=>begin(d,"box")}>{d.point?"Move":"Place"}</TransformAction>
   {sizeAndRotation}
  </TransformMenu>,routes,design,issues,lockButton,toggleVisible:toggleSelection,save:v=>upsert("devices",{...d,name:v.name,model:v.model,unit:v.unit,net:v.net,ip:v.ip,portCount:v.portCount}),close:()=>{close();pick("")},edit:()=>box(d),details:()=>dlg({kind:"controller"}),route:routeOutput,routeData:parent=>routeDataLink(d,parent),routePower:()=>routeBoxCable(d,"power"),routeDataNew:()=>routeBoxCable(d,"data"),selectCable:focusCable,editCable:c=>cableForm(c,true),assign:(id,port)=>{const result=planPatch(design,id,d.id,port);if(result.error)setError(result.error);else store.change(applyPatch(design,result.fixture))},toggle:port=>{const ports=d.offPorts||[];upsert("devices",{...d,offPorts:ports.includes(port)?ports.filter(n=>n!==port):[...ports,port]})}};
  const historyAdd=r=>edit(null,{name:r[1]||r[0],reference:r[0],zone:/porch|driveway/i.test(r[2])?r[2]:"Unsorted",notes:r[2],state:/bad|unknown|something plugged/i.test(r.join(" "))?"Needs check":"Planned",type:/pixie/i.test(r.join(" "))?"pixel":/floo[d t]|Box 28/i.test(r.join(" "))?"dc":"ac",shape:/floo[d t]|Box 28/i.test(r.join(" "))?"flood":/pixie arch/i.test(r.join(" "))?"arch":"run",points:[],color:/blue/i.test(r[1])?"#88bbff":/red/i.test(r[1])?"#ff7773":"#ffd394"});
- const modeText={draw:"Click along the surface to draw the strand",box:"Click a surface to place the equipment",plant:"Click the ground to place the planting",aim:"Click where the beam should land",cable:"Click along the house or yard · Shift level/plumb · Alt free",edit:"Drag dots to reshape · Hover line to add bend · Double-click dot to remove",prop:"Click a surface to place the fixture"}[mode]||"Click a surface";
- const points=mode==="draw"?draft.length:mode==="cable"?cableDraft.length:null;
+ const modeText={draw:"Click along the surface to draw the strand",plant:"Click the ground to place the planting",aim:"Click where the beam should land",edit:"Drag dots to reshape · Hover line to add bend · Double-click dot to remove",prop:"Click a surface to place the fixture"}[mode]||"Click a surface";
+ const points=mode==="draw"?draft.length:null;
  const status=saveKind(store.status);
  // Shared trailing tools for the selection bar.
  const tail=(row,group,canCopy)=><><span className="divider"/>{lockButton}<Tool n="target" label="Frame in view" tip="Frame · F" action={()=>frame()}/>{canCopy&&<Tool n="copy" label="Duplicate" tip="Duplicate · Ctrl D" action={duplicate}/>}{group&&<Tool n={row.visible?"eye":"eyeOff"} label={row.visible?"Hide":"Show"} tip={(row.visible?"Hide":"Show")+" · H"} action={toggleSelection}/>}<Tool n="trash" label="Remove" tip="Remove · Del" className="dangerTool" action={removeSelection}/><Tool n="x" label="Deselect" tip="Deselect · Esc" action={()=>pick("")}/></>;
@@ -548,9 +546,9 @@ export default function Studio(){
   <SceneList design={design} routes={routes} sel={sel} selection={selection} selectIds={ids=>{reset();choose(ids)}} toggleId={key=>{reset();togglePick(key)}} setVisibleIds={setVisibleIds} search={search} setSearch={filter} searchRef={searchBox} issues={issues} select={select} frame={key=>{select(key);setTimeout(()=>frame(key),30)}} setVisible={setVisible} unhideAll={unhideAll} hideUnpatched={hideUnpatched} hover={setHover} openToolbox={()=>dlg({kind:"tools",tab:"Lights"})} collapse={()=>setPanel(false)} closeMobile={()=>setMobile(false)} open={mobile}/>
   {mobile&&<div className="scrim" onClick={()=>setMobile(false)}/>}
   <main className="editor"><h1 className="srOnly">Property layout</h1>
-  <section ref={viewport} data-mode={mode} className={"viewport "+(night?"night":"day")+(play?" playing":"")}>
+  <section data-mode={mode} className={"viewport "+(night?"night":"day")+(play?" playing":"")}>
    <div className="sky" aria-hidden="true"><i className="skyNight"/><i className="skyDay"/><i className="stars"/></div>
-   <Viewport state={sceneState} engine={engine} events={{propTransform,propDrop,propPreview:target=>setDragPreview(target?{...target,base:design}:null),pick(v,o){if(o?.toggle)togglePick(v);else pick(v)},selectPoint:setActivePt,selectMany,editLine,editRect,anchor,ready:geometry=>{setRoutes(geometry);setReady(true)},fail:setError,place,finish,shape:({points,normals,mount})=>addStrand(points,normals,mount),editPoint}}/>
+   <Viewport state={sceneState} engine={engine} events={{propTransform,propDrop,propPreview:target=>setDragPreview(target?{...target,base:design}:null),pick(v,o){if(o?.toggle)togglePick(v);else pick(v)},selectPoint:setActivePt,selectMany,editLine,editRect,ready:geometry=>{setRoutes(geometry);setReady(true)},fail:setError,place,finish,shape:({points,normals,mount})=>addStrand(points,normals,mount),editPoint}}/>
    <div className="viewBar">
     <div className="barGroup">
      <Tool n="sidebar" label="Show scene panel" tip="Scene panel · [" pos="down-start" className="glassBtn panelBtn" action={openPanel}/>
@@ -564,7 +562,6 @@ export default function Studio(){
     </div>
    </div>
    {!ready&&<div className="loading" role="status"><Bulbs/>Loading property</div>}
-   {mode==="select"&&d&&!many&&<Controller key={d.id} {...controllerProps}/>}
    <div className="stageBottom">
     {many&&mode==="select"&&(()=>{const rows=rowsFor(selection),locks=rows.filter(r=>r.group!=="cables"),locked=locks.length>0&&locks.every(r=>r.row.locked),shown=rows.some(r=>r.row.visible!==false),fxRows=rows.filter(r=>r.group==="fixtures"&&r.row.points.length&&!r.row.plant&&!r.row.locked),sameShape=fxRows.length>=2&&fxRows.every(r=>r.row.shape===fxRows[0].row.shape),anyMerged=fxRows.some(r=>r.row.visualGroup),allOneGroup=sameShape&&fxRows[0].row.visualGroup&&fxRows.every(r=>r.row.visualGroup===fxRows[0].row.visualGroup);const icicles=fxRows.filter(r=>isIcicle(r.row));const rigid=rows.map(r=>sceneProp(design,r.row.id)).find(prop=>prop&&!prop.row.locked);return <div className="selection" key="many"><span className="selIcon"><I n="layers"/></span><div className="selText"><strong>{rows.length} selected</strong><small>{describeRows(rows)}</small></div>
      {(sameShape||anyMerged||icicles.length>1||rigid)&&<TransformMenu disabled={!canEdit}>
@@ -628,7 +625,7 @@ export default function Studio(){
       {sizeAndRotation}
       <TransformAction icon="settings" onSelect={()=>dlg({kind:"plant",v:p,transform:true})}>Shape &amp; dimensions…</TransformAction>
      </TransformMenu>{tail(p,"plants",true)}</div>}
-    {!many&&mode==="select"&&c&&(()=>{const cPath=routes?.cable(c,design),blocked=!!cPath?.obstructed,editable=routes?.editableCable(c,design)??c,ptSelected=activePt?.id===c.id;return <div className="selection" key={c.id}><i className="wire big" style={{"--c":blocked?"#ff5a67":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{blocked?"Clips model · pull red span around corner":(c.inferred?"Estimated · ":"")+cordLabel(c,cPath)+" · "+cableKinds[c.kind].name}</small></div><button onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><TransformMenu disabled={!canEdit}>
+    {!many&&mode==="select"&&c&&(()=>{const cPath=routes?.cable(c,design),blocked=!!cPath?.obstructed,editable=routes?.editableCable(c,design)??c,ptSelected=activePt?.id===c.id;return <div className="selection" key={c.id}><i className="wire big" style={{"--c":blocked?"#ff5a67":c.color}}/><div className="selText"><strong>{c.name}</strong><small>{blocked?"Clips model · pull red span around corner":(c.inferred?"Estimated · ":"")+cordLabel(c,cPath)+" · "+cableKinds[c.kind].name}</small></div><button disabled={!canEdit} onClick={()=>cableForm(c,true)}><I n="edit" size={15}/>Edit</button><button aria-pressed={toolOpts.snap!==false} className={toolOpts.snap!==false?"on":""} onClick={()=>setToolOpts({...toolOpts,snap:toolOpts.snap===false})}><I n="magnet" size={15}/>Snap</button><TransformMenu disabled={!canEdit}>
       <TransformSection>{Object.entries({corners:"Straight",smooth:"Smooth",hanging:"Hanging"}).map(([style,name])=>
        <TransformAction key={style} icon={style===(c.style||"corners")?"check":"path"} disabled={style===(c.style||"corners")} onSelect={()=>upsert("cables",{...editable,style})}>{name}</TransformAction>)}</TransformSection>
       <TransformSection>
@@ -647,7 +644,7 @@ export default function Studio(){
     </div>}
     {mode==="draw"&&pending?<DrawBar tool={sceneState.tool} setTool={chooseTool} opts={toolOpts} setOpts={setToolOpts} fixture={pending} setFixture={setPending} preset={preset} setPreset={choosePreset} spacing={spacing} setSpacing={setSpacing} series={series} points={draft.length} back={back} finish={finish} done={reset}/>:
     mode==="prop"&&pending?<PropBar fixture={pending} setFixture={setPending} turn={turn} setTurn={setTurn} repeat={repeat} setRepeat={setRepeat} cancel={reset}/>:
-    <div className={"dock"+(mode==="select"?"":" busy")} key={mode==="select"?"idle":"busy"}>{mode==="select"?<>
+    mode==="cable"||mode==="box"||(mode==="select"&&d&&!many)?null:<div className={"dock"+(mode==="select"?"":" busy")} key={mode==="select"?"idle":"busy"}>{mode==="select"?<>
      <Tool n="cursor" label="Select" tip="Select · Esc" action={()=>{setBoxTool(false);pick("")}} active={!boxTool}/>
      <button className={boxTool?"on":""} aria-pressed={boxTool} data-tip="Box select · B (or Shift+drag)" onClick={()=>setBoxTool(v=>!v)}><I n="rect"/><span>Box select</span></button>
      <button data-tip="Draw strand · D" onClick={()=>drawStrand()}><I n="draw"/><span>Draw strand</span></button>
@@ -657,13 +654,17 @@ export default function Studio(){
      <button onClick={()=>dlg({kind:"tools",tab:"Cables"})}><I n="cable"/><span>Cable</span></button>
     </>:<>
      <span className="modeText"><i className="pulse"/>{modeText}{points!==null&&<b>{points}</b>}</span>
-     {mode==="cable"&&<label className="lift">Lift (m)<input type="number" step=".1" min="-15" max="30" value={lift} onChange={e=>setLift(Math.max(-15,Math.min(30,Number(e.target.value))))}/></label>}
-     {(mode==="draw"||mode==="cable")&&<><button disabled={!draft.length} data-tip="Backspace" onClick={back}><I n="undo" size={15}/>Back</button><button disabled={cableDraft.length<2} className="primary" data-tip="Enter" onClick={finish}><I n="check" size={15}/>Finish</button></>}
      <button data-tip="Esc" onClick={reset}>{mode==="edit"?"Done":"Cancel"}</button>
     </>}</div>}
    </div>
-   <div className="hint"><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag a box to multi-select · Shift adds":many?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn all":f&&f.shape==="run"&&!f.plant&&!f.locked?(isIcicle(f)?"Drag either end bar to resize (Alt free) · Arrows or Ctrl-drag to move":fixtureRectangle(f)?"Drag any side bar to resize (Alt free) · Arrows or Ctrl-drag to move":"Drag arrows or Ctrl-drag to move"):activeProp&&!activeProp.row.locked?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag or Box select to multi-select · Click any wire to shape"}</span><span className="hintCtrl">Ctrl-drag any prop or strand to move · Drag wire dots to reshape</span></div>
-  </section></main></div>
+   <div className="hint" hidden={mode==="cable"||mode==="box"}><span className="hintIdle">{activePt?"Drag arrows or Arrows to nudge · Alt ↑↓ height · Del removes point":c?"Drag dots to move · Hover wire to add bend · Click dot for arrows · Alt free":boxTool?"Drag a box to multi-select · Shift adds":many?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn all":f&&f.shape==="run"&&!f.plant&&!f.locked?(isIcicle(f)?"Drag either end bar to resize (Alt free) · Arrows or Ctrl-drag to move":fixtureRectangle(f)?"Drag any side bar to resize (Alt free) · Arrows or Ctrl-drag to move":"Drag arrows or Ctrl-drag to move"):activeProp&&!activeProp.row.locked?"Drag arrows or Ctrl-drag to move · Ctrl/Alt + wheel to scale/turn":"Shift-drag or Box select to multi-select · Click any wire to shape"}</span><span className="hintCtrl">Ctrl-drag any prop or strand to move · Drag wire dots to reshape</span></div>
+  </section>
+  {mode==="select"&&d&&!many&&<BoxBar box={d} canEdit={canEdit} move={()=>begin(d,"box")} power={controllerProps.routePower} data={controllerProps.routeDataNew} inspect={controllerProps.details} deselect={()=>pick("")}/>}
+  {mode==="cable"&&pending&&<RoutingBar cable={pending} ends={cableMeta.ends} setEnd={(key,value)=>setPending(row=>({...row,[key]:value}))}
+   snap={toolOpts.snap!==false} toggleSnap={()=>setToolOpts({...toolOpts,snap:toolOpts.snap===false})} lift={lift} setLift={setLift}
+   back={back} canBack={draft.length>0} finish={finish} canFinish={cableDraft.length>=2} cancel={cancelPlacement}/>}
+  {mode==="box"&&pending&&<div className="routingBar" aria-label="Place equipment"><div className="routingIdentity"><I n="move"/><strong>{pending.name}</strong></div><span>Click a surface to place</span><button onClick={cancelPlacement}>Cancel</button></div>}
+  </main></div>
  {tab==="Layout"?null:tab==="Show"?<ShowStudio lor={lor} design={design} groundAt={(x,z)=>{const hit=engine.current?.groundAt?.([x,0.2,z])||engine.current?.groundAt?.([x,-1.4,z]);return hit?hit[1]:undefined}} onImportDesign={next=>store.change(next)} confirm={o=>dlg({kind:"confirm",...o,action:()=>{close();o.action()}})} onWatch3D={()=>setTab("Layout")} onOpenMatrix={()=>setTab("Matrix")} toast={toast}/>:tab==="Matrix"?<ChannelMatrix key={store.id} design={design} issues={issues} lor={lor} change={store.change} editBox={box} editFixture={edit} addBox={()=>design.networks.length?box():net()} notify={(message,error,undoable)=>toast(message,{kind:error?"error":"success",id:"matrix-patch",action:undoable?{label:"Undo",run:()=>{store.undo();settle()}}:null})}/>:tab==="Network"?<Network design={design} issues={issues} editNet={net} editBox={box} open={openRecord} locate={d=>{begin(d,"box")}}/>:<Patch routes={routes} design={design} issues={issues} edit={edit} open={openRecord} setState={(fx,state)=>upsert("fixtures",{...fx,state})} historyAdd={historyAdd}/>}
  <input type="file" hidden ref={file} accept=".json,application/json" onChange={importFile}/>
  {dialog?.kind==="palette"&&<CommandPalette items={palette()} close={close}/>}
@@ -673,7 +674,7 @@ export default function Studio(){
  {dialog?.kind==="cable"&&<CableForm initial={dialog.v} existing={dialog.existing} transform={dialog.transform} design={design} close={close} remove={()=>remove("cables",dialog.v)} commit={saveCable}/>}
  {dialog?.kind==="plant"&&<PlantForm initial={dialog.v} transform={dialog.transform} close={close} remove={()=>remove("plants",dialog.v)} commit={v=>{upsert("plants",v);close()}}/>}
  {dialog?.kind==="dress"&&<DressForm initial={dialog.v} design={design} close={close} commit={v=>{const fx=mountedFixture(v,design.plants);upsert("fixtures",fx);pick(fx.id);close()}}/>}
- {dialog?.kind==="controller"&&d&&<Controller key={d.id} full {...controllerProps} close={close}/>}
+ {dialog?.kind==="controller"&&d&&<Controller key={d.id} {...controllerProps} close={close}/>}
  {dialog?.kind==="fitBush"&&f?.id===dialog.id&&<BushFitForm fixture={f} choices={bushChoices(f,design.plants)} close={close} commit={id=>{
   const row=fitBushNet(f,design.plants.find(p=>p.id===id));
   if(canEdit&&!f.locked&&row)upsert("fixtures",row);

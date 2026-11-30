@@ -4,10 +4,11 @@ import {bindPropGestures} from "./prop-gestures.js";
 import {sceneProp,moveProp} from "../lib/prop-transform.js";
 import {createRouteGeometry} from "../lib/route-geometry.js";
 import {editRoutePoint} from "../lib/route-edit.js";
+import {cabinets,cabinetBottom} from "../lib/controller-layout.js";
 import {propertySurface} from "../lib/surface-fit.js";
 import {clearWindowTrim,guideNormal} from "../lib/window-mounts.js";
 import {depthAtPoints} from "../lib/software-depth.js";
-import {lineHandles,locateOnRoute,parallelBundlePoint} from "../lib/line-handles.js";
+import {lineHandles,locateOnRoute,parallelBundlePoint,pickLineSnap} from "../lib/line-handles.js";
 import {findRow,rowAnchor,translateRow} from "../lib/selection.js";
 import * as T from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
@@ -17,7 +18,7 @@ import {wirePoints,mounts,mountNames} from "../lib/show";
 import {stageRenderer} from "./stage-renderer";
 import {LIGHT_LAYER} from "./flood-projector.js";
 import {plantMesh} from "./plant-mesh.js";
-import {routeLength,beamDirection,floodScale,lampOrigin,cablePoints,routedPoints,connected,measuredLength,cableGroup,endpoints} from "../lib/stage";
+import {routeLength,beamDirection,floodScale,lampOrigin,cablePoints,routedPoints,connected,measuredLength,cableGroup,devicePoint,wallMount} from "../lib/stage";
 import {shapePath,measure,along,nearestOnPath,simplify,describe,lightCount,wallYaw,dragTools,toolDefaults} from "../lib/draw-tools.js";
 import {fixtureRectangle,resizeRectangleSide,collectSnapEdges} from "../lib/strand-rect.js";
 import {isIcicle,icicleBulbs,icicleEnds} from "../lib/icicle.js";
@@ -283,11 +284,11 @@ export function createScene(host,events){
   for(const r of runs){if(r.pts.length&&(state.labels||r.f.id===state.sel||r.f.id===state.hover||chosen.has(r.f.id)))tag(r.pts[Math.floor(r.pts.length/2)].toArray(),r.f.name,r.f.color,r.f.id);
    if(state.mode==="edit"&&r.f.id===state.sel)line(fixturePath(r.f),"#ffce80")}
   const box=state.design?.devices.find(d=>d.id===state.sel&&d.point&&d.visible!==false);
-  if(box){const s=screen(vec(box.point));events.anchor(s.x,s.y,s.z);const el=host.parentElement.querySelector(".boxPopover");if(el&&s.z<1){const x=s.x<el.offsetLeft?el.offsetLeft:s.x>el.offsetLeft+el.offsetWidth?el.offsetLeft+el.offsetWidth:Math.max(el.offsetLeft,Math.min(s.x,el.offsetLeft+el.offsetWidth));const y=Math.max(el.offsetTop+8,Math.min(s.y,el.offsetTop+el.offsetHeight-8));ink.strokeStyle="#b3ebc8";ink.lineWidth=1.4;ink.beginPath();ink.moveTo(s.x,s.y);ink.lineTo(x,y);ink.stroke();dot(box.point,"#b3ebc8",3)}for(const f of state.design.fixtures.filter(f=>f.device===box.id&&f.points.length&&f.visible)){
+  if(box){for(const f of state.design.fixtures.filter(f=>f.device===box.id&&f.points.length&&f.visible)){
     const end=f.points[0],c=wires.find(c=>[c.from,c.to].includes("d/"+box.id)&&[c.from,c.to].includes("f/"+f.id));
     if(c?.visible&&!stage.animated())dot(cablePoints(c,state.design)[0],c.color,3);
 
-    dot(end,f.color,5);if(!state.labels)tag(end,"Ch "+f.port+" · "+f.name,f.color,f.id);
+    dot(end,f.color,4);
    }}
   for(const p of state.design?.plants||[])if(p.visible&&(p.id===state.sel||p.id===state.hover||state.labels||chosen.has(p.id)))tag([p.point[0],p.point[1]+p.height*.7,p.point[2]],p.name,"#8db88e",p.id);
   const hovered=!(state.wiring||box)&&state.design?.devices.find(d=>d.id===state.hover&&d.point&&d.visible!==false);if(hovered)tag(hovered.point,hovered.name,"#79dccc",hovered.id);
@@ -313,8 +314,8 @@ export function createScene(host,events){
  const toolOptions=shift=>({...toolDefaults,...state.toolOpts,square:shift,right:camRight()});
  function buildSnaps(){
   const vertices=[],lines=[];
-  for(const [key,pts] of Object.entries(mounts)){const normal=guideNormal(key);lines.push({key,pts,normal});for(const p of pts)vertices.push({p,normal})}
-  for(const f of state.design?.fixtures||[])if(f.shape==="run"&&f.visible&&!f.plant&&!f.mount&&f.points.length>1){lines.push({pts:f.points});f.points.forEach((p,i)=>vertices.push({p,normal:f.normals?.[i]}))}
+  for(const [key,pts] of Object.entries(mounts)){const normal=guideNormal(key);lines.push({key,snapKey:"mount:"+key,pts,normal});pts.forEach((p,i)=>vertices.push({p,normal,key:"mount:"+key+":"+i}))}
+  for(const f of state.design?.fixtures||[])if(f.shape==="run"&&f.visible&&!f.plant&&!f.mount&&f.points.length>1){lines.push({pts:f.points,id:f.id,snapKey:"strand:"+f.id});f.points.forEach((p,i)=>vertices.push({p,id:f.id,key:"strand:"+f.id+":"+i,normal:f.normals?.[i]}))}
   snapSets={vertices,lines};
  }
  // Pull the cursor onto a nearby corner or edge of the house or of another strand.
@@ -338,7 +339,7 @@ export function createScene(host,events){
    if(reSeat&&fitted&&t.normal){
     const n=vec(t.normal).normalize();
     const hit=fitted.cast(vec(pt).addScaledVector(n,.6),n.clone().negate(),1.4);
-    if(hit)pt=hit.point.clone().addScaledVector(hit.normal,.045).toArray();
+    if(hit&&hit.normal.dot(n)>.7&&hit.point.distanceTo(vec(pt))<.10)pt=hit.point.clone().addScaledVector(hit.normal,.045).toArray();
    }
    return pt;
   };
@@ -350,21 +351,18 @@ export function createScene(host,events){
   if(!state.design)return null;
   const canFrom=!state.cableFrom&&!(state.cableMid?.length),canTo=!state.cableTo;
   if(!canFrom&&!canTo)return null;
-  let best=null;
-  for(const end of endpoints(state.design)){
-   if(end.id===state.cableFrom||end.id===state.cableTo||end.item?.visible===false)continue;
-   const q=vec(end.point),s=screen(q);
-   if(s.z<-1||s.z>1)continue;
-   if(q.distanceTo(cam.position)>raw.distance+.45)continue;
-   const d=Math.hypot(s.x-raw.x,s.y-raw.y);
-   if(d<18&&(!best||d<best.d))best={d,point:[...end.point],normal:null,kind:"plug",plugId:end.id,plugName:end.name};
+  const candidates=[];
+  for(const end of state.ends||[]){
+   if(end.id===state.cableFrom||end.id===state.cableTo||end.item.visible===false)continue;
+   if(vec(end.point).distanceTo(cam.position)>raw.distance+.14)continue;
+   candidates.push({key:"plug:"+end.id,point:end.point,normal:null,kind:"plug",plugId:end.id,plugName:end.name});
   }
-  return best;
+  return pickLineSnap(candidates,raw,p=>screen(vec(p)),cursor?.key,12);
  }
  function aim(e){
   const raw=resolveHit(e,{ignorePlants:state.mode==="cable"});
   if(state.mode==="cable"){
-   if(!e.altKey){const plug=snapEndpoint(raw);if(plug)return {...raw,...plug,raw:plug.point}}
+   if(!e.altKey&&state.toolOpts?.snap!==false){const plug=snapEndpoint(raw);if(plug)return {...raw,...plug,raw:plug.point}}
    if(!raw.point)return {...raw,kind:null,raw:null};
    const prev=state.cablePrev||state.draft?.at(-1)||null,next=state.cableEnd||null;
    const t=snapLine(raw,e,{id:state.cableId||"",group:"cables",pts:[],radius:(state.cableWidth||.04)/2},[prev,next].filter(Boolean));
@@ -377,13 +375,12 @@ export function createScene(host,events){
  function refreshPreview(){
   shapePreview=null;cablePreview=null;feature=null;
   if(state.mode==="cable"){
-   if(!cursor?.point){stage.clearPreviewCable();return}
    const start=state.cableStart?[state.cableStart]:[],mid=state.cableMid||[],end=state.cableEnd?[state.cableEnd]:[];
-   const pt=state.lift&&!cursor.plugId?[cursor.point[0],cursor.point[1]+state.lift,cursor.point[2]]:cursor.point;
-   const pts=[...start,...mid,pt,...end];
+   const pt=cursor?.point&&(state.lift&&!cursor.plugId?[cursor.point[0],cursor.point[1]+state.lift,cursor.point[2]]:cursor.point);
+   const pts=[...start,...mid,...(pt?[pt]:[]),...end];
    if(pts.length>=2&&state.cablePending){
-    const norms=[...(state.cableStart?[null]:[]),...(state.cableNormals||[]),state.lift||cursor.plugId?null:cursor.normal||null,...(state.cableEnd?[null]:[])];
-    const candidate={...state.cablePending,points:pts,normals:norms,to:cursor.plugId&&!state.cableTo?cursor.plugId:state.cablePending.to};
+    const norms=[...(state.cableStart?[null]:[]),...(state.cableNormals||[]),...(pt?[state.lift||cursor.plugId?null:cursor.normal||null]:[]),...(state.cableEnd?[null]:[])];
+    const candidate={...state.cablePending,points:pts,normals:norms,to:cursor?.plugId&&!state.cableTo?cursor.plugId:state.cablePending.to};
     const path=routes.cable(candidate,state.design);
     cablePreview={pts,path,point:pt};
     stage.setPreviewCable(state.cableId,path,state.routeColor||state.cablePending.color,state.cableWidth||.04);
@@ -531,8 +528,20 @@ export function createScene(host,events){
    const x=Math.min(marquee.x0,marquee.x1),y=Math.min(marquee.y0,marquee.y1),bw=Math.abs(marquee.x1-marquee.x0),bh=Math.abs(marquee.y1-marquee.y0);
    ink.fillStyle="#ffe0971c";ink.fillRect(x,y,bw,bh);ink.strokeStyle="#ffe097";ink.lineWidth=1.2;ink.setLineDash([5,4]);ink.strokeRect(x+.5,y+.5,bw,bh);ink.setLineDash([]);
   }
+  if(!cursor?.point&&state.mode==="cable"&&cablePreview&&!gl)path(cablePreview.path,state.routeColor,2.2,[5,4]);
   if(!placing()||!cursor?.point)return;
   const p=cursor.point,s=screen(vec(p));
+  if(state.mode==="box"&&ghost.model){
+   const device={...ghost,point:p,normal:cursor.normal},spec=cabinets[device.model];
+   if(spec){
+    const bottom=cabinetBottom(spec,wallMount(device)),left=-spec.width/2,right=-left,top=bottom+spec.height;
+    const face=z=>[[left,bottom],[right,bottom],[right,top],[left,top]].map(([x,y])=>devicePoint(device,x,y,z));
+    const front=face(spec.depth),back=face(0);
+    for(const points of [back,front])path([...points,points[0]],"#95f1d1",2);
+    front.forEach((q,i)=>path([back[i],q],"#95f1d1"));
+   }
+   ring(p,7,"#95f1d1");disc(p,"#fff",2);return;
+  }
   if(state.mode==="cable"){
    if(cablePreview){
     const fit=cablePreview.path,blocked=fit.obstructed;
@@ -836,42 +845,37 @@ export function createScene(host,events){
  // Snap a dragged or drawn point: house corners/edges/eaves/wall-base, parallel
  // bundling beside other cables, mounts, and level/plumb alignment with neighbours.
  function snapLine(raw,e,line,neighbours){
-  let t={...raw,kind:null};
+  const free={...raw,kind:null};
+  if(e.altKey||(!e.shiftKey&&state.toolOpts?.snap===false))return free;
+  const previous=lineDrag?.preview?.t||cursor,project=p=>screen(vec(p)),candidates=[];
   const radius=line.radius||.02;
-  if(!e.altKey&&state.toolOpts?.snap!==false){
+  if(!e.shiftKey){
    const at=vec(raw.point);
-   let bestVertex=null;
-   for(const c of snapSets.vertices){
-    const q=vec(c.p),dist3=q.distanceTo(at);if(dist3>.35)continue;
-    const s=screen(q),d=Math.hypot(s.x-raw.x,s.y-raw.y);
-    if(d<10&&(!bestVertex||dist3<bestVertex.dist3))bestVertex={dist3,point:[...c.p],normal:c.normal||raw.normal,kind:"vertex"};
+   for(const v of snapSets.vertices){
+    if(v.id===line.id||vec(v.p).distanceTo(at)>.30)continue;
+    candidates.push({key:v.key,point:v.p,normal:v.normal||raw.normal,kind:"vertex",bias:-1});
    }
-   let bundle=null;
-   if(line.group==="cables"){
-    for(const other of editableLines()){
-     if(other.id===line.id||other.group!=="cables")continue;
-     const b=parallelBundlePoint(raw.point,raw.normal,other.path,radius,other.radius||.02,.18);
-     if(b&&(!bundle||b.distance<bundle.distance))bundle=b;
-    }
+   for(const guide of snapSets.lines){
+    if(guide.id===line.id)continue;
+    const near=nearestOnPath(raw.point,guide.pts);
+    if(near.distance<.10)candidates.push({key:guide.snapKey,point:near.point,normal:guide.normal||raw.normal,kind:"edge"});
    }
-   const edge=fitted&&raw.normal?fitted.snapEdge(raw.point,raw.normal,{reach:.18,radius}):null;
-   // Compare candidates by 3D proximity so a distant window corner never overrides a close wall base or wire bundle.
-   const candidates=[];
-   if(bundle)candidates.push({score:bundle.distance-.02,point:bundle.point,normal:bundle.normal,kind:"bundle",anchor:bundle.anchor});
-   if(edge)candidates.push({score:edge.distance,point:edge.point,normal:edge.normal,kind:edge.kind});
-   if(bestVertex)candidates.push({score:bestVertex.dist3+.02,point:bestVertex.point,normal:bestVertex.normal,kind:"vertex"});
-   if(candidates.length){
-    candidates.sort((a,b)=>a.score-b.score);
-    const pick=candidates[0];
-    t={...raw,point:pick.point,normal:pick.normal,kind:pick.kind,anchor:pick.anchor};
-   }else{
-    let bestLine=null;
-    for(const l of snapSets.lines){const n=nearestOnPath(raw.point,l.pts);if(n.distance<.10&&(!bestLine||n.distance<bestLine.d))bestLine={d:n.distance,point:n.point,normal:l.normal||raw.normal,kind:"edge"}}
-    if(bestLine)t={...raw,...bestLine};
+   if(line.group==="cables")for(const other of editableLines()){
+    if(other.id===line.id||other.group!=="cables")continue;
+    const key="bundle:"+other.id;
+    const bundle=parallelBundlePoint(raw.point,raw.normal,other.path,radius,other.radius||.02,.18,previous?.key===key?previous.sideSign:null);
+    if(bundle)candidates.push({...bundle,key,kind:"bundle"});
    }
+   const edge=fitted&&raw.normal&&fitted.snapEdge(raw.point,raw.normal,{reach:.18,radius});
+   if(edge)candidates.push({key:"surface:"+edge.kind,point:edge.point,normal:edge.normal,kind:edge.kind});
+   const picked=pickLineSnap(candidates,raw,project,previous?.key);
+   if(picked)return {...raw,...picked};
   }
-  if(e.shiftKey||(!e.altKey&&!t.kind))for(const n of neighbours){const a=aligned(n,t,e.shiftKey,true);if(a.kind==="level"||a.kind==="plumb"){t=a;break}}
-  return t;
+  const alignments=neighbours.map((n,i)=>{
+   const a=aligned(n,free,e.shiftKey,true);
+   return {...a,key:"align:"+i+":"+a.kind};
+  }).filter(a=>a.kind);
+  return pickLineSnap(alignments,raw,project,previous?.key,e.shiftKey?Infinity:10)||free;
  }
  function updateLine(e){
   if(!lineDrag)return;
@@ -1140,7 +1144,7 @@ export function createScene(host,events){
  const plantImages=new Map();
  const pointerMove=e=>{lastMove=e;if(!moveRaf)moveRaf=requestAnimationFrame(()=>{moveRaf=0;if(disposed||!lastMove)return;
   if(state.mode==="plant"){if(state.ghost&&!down&&lastMove.pointerType!=="touch")previewPlant(state.ghost,lastMove)}else hover(lastMove)})};
- const pointerLeave=()=>{lastMove=null;hoverHandle=null;hoverSlide=null;hoverSide=null;if(state.mode==="plant")clearPlantPreview();if(cursor&&!dragDraw){cursor=null;shapePreview=null;cablePreview=null;feature=null;if(state.mode==="cable")stage.clearPreviewCable()}invalidate()};
+ const pointerLeave=()=>{lastMove=null;hoverHandle=null;hoverSlide=null;hoverSide=null;if(state.mode==="plant")clearPlantPreview();if(cursor&&!dragDraw){cursor=null;shapePreview=null;cablePreview=null;feature=null;if(state.mode==="cable")refreshPreview()}invalidate()};
  const cancel=()=>{down=null;dragDraw=null;stroke=null;controls.enabled=true;invalidate()};
  surface.addEventListener("pointerdown",pointerDown,true);surface.addEventListener("pointerup",pointerUp);surface.addEventListener("pointermove",pointerMove);surface.addEventListener("pointerleave",pointerLeave);surface.addEventListener("dblclick",doubleClick);surface.addEventListener("pointercancel",cancel);
  const visibility=()=>{if(!document.hidden)invalidate()};document.addEventListener("visibilitychange",visibility);window.addEventListener("focus",visibility);
@@ -1151,7 +1155,8 @@ export function createScene(host,events){
   // A new tool starts clean; while a drag tool is active the right button orbits instead of panning.
   if(s.mode!==state.mode||s.tool!==state.tool||s.active!==state.active){cancel();endLine();endMarquee();if(sideDrag)endSide(false);setSelectedPoint(null);hoverHandle=null;hoverSlide=null;hoverSide=null;surface.style.cursor="";anchor=null;stroke=null;dragDraw=null;shapePreview=null;cablePreview=null;feature=null;controls.enabled=true;controls.mouseButtons.RIGHT=s.mode==="draw"&&dragTools.includes(s.tool)?T.MOUSE.ROTATE:T.MOUSE.PAN}
   if(s.sel!==state.sel){hoverHandle=null;hoverSlide=null;hoverSide=null;if(!lineDrag&&!sideDrag)surface.style.cursor="";if(selectedPoint&&selectedPoint.id!==s.sel)setSelectedPoint(null)}
-  state={...s,design};refreshPreview();if(preview){const pts=s.draft||[];previewPath=pts.length>=2&&fitted&&s.routeStyle!=="hanging"?fitted.route(pts,{radius:s.mode==="cable"?.02:0,window:s.mode==="draw"}):routedPoints(pts,s.routeStyle||"corners",s.routeSag)}if(refresh)rebuild();else invalidate();syncGizmo()},preset,focus,zoom(f){const offset=cam.position.clone().sub(controls.target);offset.setLength(Math.min(controls.maxDistance,Math.max(controls.minDistance,offset.length()*f)));fly(controls.target.clone().add(offset),controls.target.clone(),220)},
+  const reAim=s.toolOpts?.snap!==state.toolOpts?.snap||s.cableFrom!==state.cableFrom||s.cableTo!==state.cableTo;
+  state={...s,design};if(reAim&&lastMove&&state.mode==="cable")cursor=aim(lastMove);if(!placing())cursor=null;refreshPreview();if(preview){const pts=s.draft||[];previewPath=pts.length>=2&&fitted&&s.routeStyle!=="hanging"?fitted.route(pts,{radius:s.mode==="cable"?.02:0,window:s.mode==="draw"}):routedPoints(pts,s.routeStyle||"corners",s.routeSag)}if(refresh)rebuild();else invalidate();syncGizmo()},preset,focus,zoom(f){const offset=cam.position.clone().sub(controls.target);offset.setLength(Math.min(controls.maxDistance,Math.max(controls.minDistance,offset.length()*f)));fly(controls.target.clone().add(offset),controls.target.clone(),220)},
  dispose(){disposed=true;gestures();editAbort.abort();clearTimeout(ctrlTimer);cancelAnimationFrame(axisFrame);cancelAnimationFrame(sideFrame);gizmo?.detach();gizmo?.dispose();cancelAnimationFrame(raf);cancelAnimationFrame(moveRaf);observer.disconnect();controls.dispose();stage.dispose();document.removeEventListener("visibilitychange",visibility);window.removeEventListener("focus",visibility);scene.traverse(o=>{o.geometry?.dispose();for(const m of [].concat(o.material||[]))m.dispose()});gl?.dispose();host.replaceChildren()}}
 }
 

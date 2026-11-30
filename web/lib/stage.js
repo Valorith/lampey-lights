@@ -78,7 +78,7 @@ export function connected(c,id,design){return [c.from,c.to].some(key=>key==="d/"
 export function cablePoints(c,design){const ends=endpoints(design);const pts=c.points.map(p=>[...p]);
  if(pts.length){
   const a=ends.find(e=>e.id===c.from),b=ends.find(e=>e.id===c.to);
-  const socket=(end,other)=>end.id.startsWith("d/")&&c.output?outputPoint(end.item,c.output,other?.item.type):end.point;
+  const socket=(end,other)=>end.id.startsWith("d/")&&c.output&&(end.id===c.from||other?.id.startsWith("f/"))?outputPoint(end.item,c.output,other?.item.type):end.point;
   if(a)pts[0]=socket(a,b);
   if(b)pts[pts.length-1]=socket(b,a);
  }
